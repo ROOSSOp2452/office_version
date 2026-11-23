@@ -1,0 +1,12 @@
+db.sqlite3
+/doc_ver/doc_ver/__pycache__
+/venv
+/build/
+/dist/
+/FolioHistory.spec
+__pycache__/
+*.pyc
+!/folio/migrations/
+!/folio/migrations/*.py
+/folio/migrations
+dist/

@@ -1,0 +1,51 @@
+import os
+import time
+from pathlib import Path
+
+from watchdog.events import FileSystemEventHandler
+from watchdog.observers import Observer
+
+
+def supported(path):
+    return path.suffix.lower() == ".docx" and not path.name.startswith(("~", "."))
+
+
+def inventory(root):
+    def fail(error):
+        raise error
+    found = {}
+    for directory, folders, files in os.walk(root, onerror=fail):
+        parent = Path(directory)
+        folders[:] = [f for f in folders if not (parent/f).is_symlink() and not (parent/f).is_junction()]
+        for name in files:
+            path = parent / name
+            if supported(path) and not path.is_symlink():
+                stat = path.stat()
+                found[path.relative_to(root).as_posix()] = (stat.st_size, stat.st_mtime_ns, stat.st_ino)
+    return found
+
+
+def stable_files(root):
+    before = inventory(root)
+    time.sleep(0.45)
+    if before != inventory(root):
+        raise OSError("Documents are being saved. Waiting for a stable copy.")
+    return before
+
+
+class Events(FileSystemEventHandler):
+    def __init__(self, notify):
+        self.notify = notify
+
+    def on_any_event(self, event):
+        if event.event_type in {"created", "modified", "deleted", "moved"} and (
+            event.is_directory or any(supported(Path(p)) for p in
+                                      (event.src_path, getattr(event, "dest_path", "")))):
+            self.notify()
+
+
+def observe(root, notify):
+    observer = Observer()
+    observer.schedule(Events(notify), str(root), recursive=True)
+    observer.start()
+    return observer

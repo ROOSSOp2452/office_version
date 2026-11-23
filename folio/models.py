@@ -1,0 +1,55 @@
+from django.db import models
+
+
+class Repository(models.Model):
+    root_path = models.TextField(unique=True)
+    name = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class TrackedFile(models.Model):
+    repository = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    file_path = models.TextField()
+    file_name = models.TextField()
+    current_hash = models.CharField(max_length=64, blank=True)
+    status = models.CharField(max_length=16)
+    pending = models.JSONField(default=list)
+    previous_path = models.TextField(blank=True)
+
+    class Meta:
+        unique_together = [("repository", "file_path")]
+
+
+class Snapshot(models.Model):
+    file = models.ForeignKey(TrackedFile, on_delete=models.PROTECT)
+    snapshot_path = models.TextField()
+    content_hash = models.CharField(max_length=64, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class Commit(models.Model):
+    repository = models.ForeignKey(Repository, on_delete=models.PROTECT)
+    commit_message = models.TextField()
+    parent_commit = models.ForeignKey("self", null=True, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class CommitFile(models.Model):
+    commit = models.ForeignKey(Commit, on_delete=models.PROTECT)
+    file = models.ForeignKey(TrackedFile, on_delete=models.PROTECT)
+    snapshot = models.ForeignKey(Snapshot, null=True, on_delete=models.PROTECT)
+    change_type = models.CharField(max_length=16)
+    previous_path = models.TextField(blank=True)
+
+    class Meta:
+        unique_together = [("commit", "file")]
+
+
+class DocumentChange(models.Model):
+    entry = models.ForeignKey(CommitFile, on_delete=models.PROTECT)
+    snapshot = models.ForeignKey(Snapshot, null=True, on_delete=models.PROTECT)
+    change_type = models.TextField()
+    element_type = models.TextField()
+    element_location = models.TextField()
+    old_content = models.TextField()
+    new_content = models.TextField()

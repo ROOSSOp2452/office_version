@@ -1,0 +1,171 @@
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from io import BytesIO
+from pathlib import Path
+from zipfile import BadZipFile
+
+# Run against a new history store, independent of the desktop user's repositories.
+home = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+os.environ["DJANGO_SETTINGS_MODULE"] = "folio.settings"
+os.environ["FOLIO_HOME"] = home.name
+import django
+django.setup()
+from django.core.management import call_command
+from django.db import connections
+from docx import Document
+from folio import service, storage
+from folio.documents import compare
+from folio.monitor import observe
+
+
+def doc(*paragraphs):
+    output = BytesIO()
+    document = Document()
+    for paragraph in paragraphs:
+        document.add_paragraph(paragraph)
+    document.save(output)
+    return output.getvalue()
+
+
+class Workflow(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        call_command("migrate", verbosity=0)
+
+    @classmethod
+    def tearDownClass(cls):
+        connections.close_all()
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.path = self.root / "Example.docx"
+        self.first = doc("Draft", "Keep")
+        self.path.write_bytes(self.first)
+        self.repo = service.initialize(self.root)
+        self.baseline = self.repo.commit_set.get()
+
+    def test_baseline_and_integrity(self):
+        snap = service.manifest(self.baseline)[self.path.name]
+        self.assertEqual(storage.load(snap.content_hash), self.first)
+        self.assertEqual(self.path.read_bytes(), self.first)
+        self.assertEqual(service.scan(self.repo), [])
+        self.assertEqual(service.initialize(self.root), self.repo)
+
+    def test_modify_commit_compare_and_restore(self):
+        self.path.write_bytes(doc("Revised", "Keep", "Appendix"))
+        rows = service.scan(self.repo)
+        self.assertEqual(rows[0]["status"], "Modified")
+        self.assertEqual([x[0] for x in rows[0]["pending"]], ["Modified", "Added"])
+        c = service.record(self.repo, "Revise draft", service.signature(rows))
+        self.assertEqual(c.parent_commit,self.baseline)
+        self.assertEqual(service.compare_commits(self.baseline,c)[0]["pending"],rows[0]["pending"])
+        service.restore(self.baseline,self.path.name)
+        self.assertEqual(self.path.read_bytes(),self.first)
+        self.assertEqual(service.scan(self.repo)[0]["status"],"Modified")
+        self.assertEqual(list(self.repo.commit_set.order_by("id")), [self.baseline,c])
+
+    def test_add_delete_and_restore_absent(self):
+        self.path.unlink()
+        (self.root/"Other.DOCX").write_bytes(doc("New"))
+        self.assertEqual([r["status"] for r in service.scan(self.repo)],["Deleted","Untracked"])
+        c = service.record(self.repo,"Replace report")
+        self.assertEqual(c.commitfile_set.get(file__file_path="Other.DOCX").change_type,"Added")
+        service.restore(self.baseline,self.path.name)
+        self.assertEqual(self.path.read_bytes(),self.first)
+
+    def test_rename_and_duplicate_bytes(self):
+        self.path.rename(self.root/"Renamed.docx")
+        rows = service.scan(self.repo)
+        self.assertEqual([(r["status"],r["previous_path"]) for r in rows],[("Renamed","Example.docx")])
+        c = service.record(self.repo,"Rename")
+        self.assertEqual(set(service.manifest(c)),{"Renamed.docx"})
+        self.assertEqual(service.manifest(c)["Renamed.docx"].snapshot_path,
+                         service.manifest(self.baseline)["Example.docx"].snapshot_path)
+
+    def test_watchdog_atomic_save_and_duplicate_events(self):
+        notified = threading.Event()
+        watcher = observe(self.root,notified.set)
+        try:
+            (self.root/"~$Example.docx").write_bytes(b"lock")
+            temp = self.root/"office.tmp"
+            temp.write_bytes(doc("Atomic save"))
+            os.replace(temp,self.path)
+            self.assertTrue(notified.wait(5))
+            rows = service.scan(self.repo)
+            self.assertEqual(rows,service.scan(self.repo))
+            self.assertEqual(len(rows),1)
+            self.assertEqual(self.repo.commit_set.count(),1)
+        finally:
+            watcher.stop()
+            watcher.join()
+
+    def test_restart(self):
+        self.path.write_bytes(doc("While closed"))
+        code = ("import django; django.setup(); from folio.service import Repository,scan;"
+                f"r=Repository.objects.get(pk={self.repo.pk}); assert r.commit_set.count()==1;"
+                "assert scan(r)[0]['status']=='Modified'")
+        subprocess.run([sys.executable,"-c",code],check=True)
+
+    def test_incomplete_save_and_stale_review(self):
+        self.path.write_bytes(b"Partial")
+        with self.assertRaises(BadZipFile):
+            service.scan(self.repo)
+        self.path.write_bytes(doc("Valid save"))
+        with self.assertRaisesRegex(ValueError,"Review"):
+            service.record(self.repo,"Outdated",[])
+        self.assertEqual(self.repo.commit_set.count(),1)
+
+    def test_dirty_restore(self):
+        pending = doc("Uncommitted")
+        self.path.write_bytes(pending)
+        with self.assertRaisesRegex(ValueError,"pending edits"):
+            service.restore(self.baseline,self.path.name)
+        self.assertEqual(self.path.read_bytes(),pending)
+
+    def test_line_move_and_delete(self):
+        rows = compare(doc("A","B","C","Drop"),doc("B","C","A"))
+        self.assertCountEqual([r[0] for r in rows], ["Moved","Deleted"])
+
+    def test_manual_breaks_and_legacy_pending_changes(self):
+        self.path.write_bytes(doc("Draft\n\nBefore\n", "Keep"))
+        before = service.record(self.repo, "Multiline draft")
+        self.path.write_bytes(doc("Draft\n\nAfter\n", "Keep"))
+        expected = [["Modified", "Line", "3 → 3", "Before", "After"]]
+        self.assertEqual(service.scan(self.repo)[0]["pending"], expected)
+        self.repo.trackedfile_set.update(pending=[["Modified", "Paragraph", "1 → 1",
+                                                   "Draft\n\nBefore\n", "Draft\n\nAfter\n"]])
+        self.assertEqual(service.scan(self.repo)[0]["pending"], expected)
+        after = service.record(self.repo, "Edit third line")
+        self.assertEqual(service.compare_commits(before, after)[0]["pending"], expected)
+
+    def test_corrupt_snapshot_refuses_restore(self):
+        self.path.write_bytes(doc("Committed revision"))
+        service.record(self.repo, "Update")
+        snap = service.manifest(self.baseline)[self.path.name]
+        blob = storage.blob_path(snap.content_hash)
+        before = self.path.read_bytes()
+        try:
+            blob.write_bytes(b"damaged storage object")
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                service.restore(self.baseline, self.path.name)
+            self.assertEqual(self.path.read_bytes(), before)
+        finally:
+            blob.write_bytes(self.first)
+
+    def test_table_and_image(self):
+        import base64
+        document = Document(BytesIO(self.first))
+        table = document.add_table(rows=1, cols=1)
+        table.cell(0,0).text = "Annual total"
+        picture = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jkYoAAAAASUVORK5CYII=")
+        document.add_picture(BytesIO(picture))
+        document.save(self.path)
+        rows = service.scan(self.repo)[0]["pending"]
+        self.assertCountEqual([(r[0],r[1]) for r in rows],
+                              [("Added","Table"),("Added","Image"),("Added","Line")])
