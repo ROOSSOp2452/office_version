@@ -103,6 +103,7 @@ class Window(QMainWindow):
         self.repos = QComboBox()
         top.addWidget(self.repos, 1)
         top.addWidget(button("Create repository", self.create_repo))
+        top.addWidget(button("Remote sync", self.remote_sync))
         top.addWidget(button("Add folder…", self.add_repo))
         self.settings_btn = button("Settings…", self.settings)
         top.addWidget(self.settings_btn)
@@ -234,6 +235,23 @@ class Window(QMainWindow):
         self.working.display(rows)
         self.status.setText(f"{len(rows)} pending document(s)" if rows else "Unmodified · All documents match the latest commit")
         self.commit_btn.setEnabled(bool(rows))
+
+    def remote_sync(self):
+        from PySide6.QtWidgets import QInputDialog
+        from .remote import Remote, synchronize
+        mode, ok = QInputDialog.getItem(self, "Remote sync", "Operation", ["Clone", "Status", "Pull", "Push"], 0, False)
+        if not ok:
+            return
+        folder = QFileDialog.getExistingDirectory(self, "Choose working copy folder")
+        if not folder:
+            return
+        url, ok = QInputDialog.getText(self, "Remote sync", "Repository API URL from the clone page")
+        if not ok:
+            return
+        token, ok = QInputDialog.getText(self, "Remote sync", "One-hour desktop token", QLineEdit.EchoMode.Password)
+        if ok and token:
+            self.run_job(lambda: synchronize(folder, Remote(url, token), mode),
+                         lambda message: QMessageBox.information(self, mode, message), "Synchronizing documents…")
 
     def add_repo(self):
         folder = QFileDialog.getExistingDirectory(self,"Initialize or reopen a repository")

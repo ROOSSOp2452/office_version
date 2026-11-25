@@ -1,0 +1,20 @@
+main section{background:var(--ins-card-bg,var(--ins-body-bg));border:1px solid var(--ins-border-color);border-radius:var(--ins-border-radius);padding:1.25rem;margin:1rem 0}main section h2{font-size:1.15rem}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:1rem}.links,.metrics{display:flex;align-items:center;gap:1rem;flex-wrap:wrap}.metrics b{display:block;font-size:1.3rem}.narrow{max-width:550px}form input:not([type=checkbox]),form textarea,form select{display:block;width:min(100%,32rem);padding:.45rem .75rem;color:var(--ins-body-color);background:var(--ins-body-bg);border:1px solid var(--ins-border-color);border-radius:var(--ins-border-radius);margin:.3rem 0 .8rem}main button,header form button{background:var(--ins-body-bg);color:var(--ins-body-color);border:1px solid var(--ins-border-color);border-radius:var(--ins-border-radius);padding:.4rem .75rem}button.primary{background:var(--ins-primary);color:white}article+article{border-top:1px solid var(--ins-border-color);padding-top:.75rem;margin-top:.75rem}.heatwrap{overflow:auto}.heatmap{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,11px);grid-auto-columns:11px;gap:3px;margin:10px 0}.heatmap span{background:var(--ins-border-color);border-radius:2px}.heatmap .l1{background:#afd8b2}.heatmap .l2{background:#67b889}.heatmap .l3{background:#308764}.heatmap .l4{background:#12624c}.notice,.errorlist{color:var(--ins-danger)}progress{width:min(440px,100%);accent-color:var(--ins-primary)}code{overflow-wrap:anywhere}label{display:block}summary{cursor:pointer}
+
+/* Folio's light palette uses the dashboard theme's existing component tokens. */
+html:not([data-bs-theme="dark"]) body {
+    --ins-body-bg: #eef6ec;
+    --ins-body-color: #203e31;
+    --ins-heading-color: #193e32;
+    --ins-border-color: #cbdcca;
+    --ins-card-bg: #fcfef9;
+    --ins-primary: #245b43;
+    --ins-link-color: #245b43;
+    --ins-link-color-rgb: 36, 91, 67;
+    background-color: var(--ins-body-bg);
+}
+html:not([data-bs-theme="dark"]) :is(.app-topbar, .sidenav-menu) {
+    background-color: #e1efdf;
+}
+html:not([data-bs-theme="dark"]) main :is(input, select, textarea) {
+    background-color: #fff;
+}

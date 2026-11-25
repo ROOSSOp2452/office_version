@@ -10,7 +10,9 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
+import os
 from pathlib import Path
+from django.core.management.utils import get_random_secret_key
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -20,17 +22,36 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = "django-insecure-ln)ti^u#crcf2zn6q8=dwg%g^v=6ld59ingf!5b-bzq99iksum"
+def local_secret():
+    # CLI jobs and development-server workers must share the same signing key.
+    from tempfile import NamedTemporaryFile
+    key_path = BASE_DIR / ".folio-secret"
+    if not key_path.exists():
+        with NamedTemporaryFile(mode="w", dir=BASE_DIR, delete=False) as stream:
+            temp = Path(stream.name)
+            stream.write(get_random_secret_key())
+        try:
+            os.link(temp, key_path)
+        except FileExistsError:
+            pass
+        finally:
+            temp.unlink()
+    return key_path.read_text().strip()
+
+
+SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY") or local_secret()
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = os.getenv("DJANGO_DEBUG", "0") == "1"
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]").split(",")
 
 
 # Application definition
 
 INSTALLED_APPS = [
+    "user",
+    "folio",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -45,6 +66,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "user.accounts.AccountAccessMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -54,7 +76,7 @@ ROOT_URLCONF = "doc_ver.urls"
 TEMPLATES = [
     {
         "BACKEND": "django.template.backends.django.DjangoTemplates",
-        "DIRS": [],
+        "DIRS": [BASE_DIR / "templates"],
         "APP_DIRS": True,
         "OPTIONS": {
             "context_processors": [
@@ -76,6 +98,8 @@ DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
         "NAME": BASE_DIR / "db.sqlite3",
+        "TEST": {"NAME": os.getenv("FOLIO_TEST_DATABASE")},
+        "OPTIONS": {"transaction_mode": "IMMEDIATE", "timeout": 30, "init_command": "PRAGMA secure_delete=ON"},
     }
 }
 
@@ -84,6 +108,7 @@ DATABASES = {
 # https://docs.djangoproject.com/en/6.1/ref/settings/#auth-password-validators
 
 AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "user.validation.PasswordComplexity"},
     {
         "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
     },
@@ -114,7 +139,9 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
-STATIC_URL = "static/"
+STATIC_URL = "/static/"
+STATICFILES_DIRS = [BASE_DIR / "static"]
+STATIC_ROOT = BASE_DIR / "collected-static"
 
 
 # Email
@@ -122,6 +149,37 @@ STATIC_URL = "static/"
 
 MAILERS = {
     "default": {
-        "BACKEND": "django.core.mail.backends.console.EmailBackend",
+        "BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+        "OPTIONS": {"host": os.getenv("SMTP_HOST", "localhost"), "port": int(os.getenv("SMTP_PORT", 25)),
+                    "username": os.getenv("SMTP_USER"), "password": os.getenv("SMTP_PASSWORD"),
+                    "use_tls": os.getenv("SMTP_TLS") == "1", "timeout": 10},
     },
+}
+
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "folio@localhost")
+SMS_GATEWAY_URL = os.getenv("FOLIO_SMS_GATEWAY_URL", "")
+SMS_GATEWAY_TOKEN = os.getenv("FOLIO_SMS_GATEWAY_TOKEN", "")
+SMS_SENDER = os.getenv("FOLIO_SMS_SENDER") or ("user.sms.deliver" if SMS_GATEWAY_URL and SMS_GATEWAY_TOKEN else "")
+FILE_UPLOAD_HANDLERS = ["user.upload_handlers.SizeLimit",
+                        "django.core.files.uploadhandler.MemoryFileUploadHandler",
+                        "django.core.files.uploadhandler.TemporaryFileUploadHandler"]
+DATA_UPLOAD_MAX_NUMBER_FILES = 1
+TEST_RUNNER = "user.test_runner.WebRunner"
+AUTH_USER_MODEL = "user.Account"
+AUTHENTICATION_BACKENDS = ["user.accounts.IdentifierBackend"]
+LOGIN_URL = "login"
+LOGIN_REDIRECT_URL = "dashboard"
+LOGOUT_REDIRECT_URL = "login"
+SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = os.getenv("FOLIO_HTTPS") == "1"
+REPOSITORY_LIMIT = 10
+DOCUMENT_BYTES = 10 * 1024 ** 2
+REPOSITORY_BYTES = 20 * 1024 ** 2
+ACCOUNT_BYTES = 200 * 1024 ** 2
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"audit": {"format": "{asctime} {levelname} {name} {message}", "style": "{"}},
+    "handlers": {"audit": {"class": "logging.StreamHandler", "formatter": "audit"}},
+    "loggers": {"django.security.folio": {"handlers": ["audit"], "level": "INFO", "propagate": False}},
 }

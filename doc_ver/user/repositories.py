@@ -1,0 +1,147 @@
+import uuid
+from hashlib import sha256
+
+from django.conf import settings
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
+from django.db.models import Count, Q, Sum
+from django.shortcuts import get_object_or_404
+
+from folio.models import TrackedFile
+from .models import Account, Activity, Collaborator, ManagedRepository, Version
+from .packages import validate_package
+
+
+def can_write(account, repo):
+    return account.is_authenticated and (account.pk == repo.owner_id or
+        repo.collaborator_set.filter(account=account, role="write").exists())
+
+
+def visible(account):
+    if not account.is_authenticated:
+        return ManagedRepository.objects.filter(public=True)
+    return ManagedRepository.objects.filter(Q(owner=account) | Q(public=True) |
+        Q(collaborator__account=account)).distinct()
+
+
+def access(account, pk, role="read"):
+    repo = get_object_or_404(visible(account), pk=pk)
+    if role == "read" or repo.owner_id == account.pk:
+        return repo
+    if role == "write" and can_write(account, repo):
+        return repo
+    raise PermissionDenied
+
+
+def lock_owner(repo):
+    Account.objects.select_for_update().get(pk=repo.owner_id)
+    return ManagedRepository.objects.select_for_update().get(pk=repo.pk)
+
+
+def record(account, repo, action):
+    Activity.objects.create(actor=account, repository=repo, action=action)
+
+
+@transaction.atomic
+def save_repository(account, fields, pk=None):
+    Account.objects.select_for_update().get(pk=account.pk, status=Account.State.ACTIVE)
+    if pk:
+        repo = access(account, pk, "owner")
+    else:
+        if account.repositories.count() >= settings.REPOSITORY_LIMIT:
+            raise ValidationError("Repository limit reached.")
+        repo = ManagedRepository(owner=account, root_path="remote/" + uuid.uuid4().hex)
+    repo.name_key = fields["name"].casefold()
+    if account.repositories.filter(name_key=repo.name_key).exclude(pk=pk).exists():
+        raise ValidationError("You already have a repository with this name.")
+    repo.name, repo.description, repo.public = fields["name"], fields["description"], fields["public"]
+    repo.save()
+    if not pk:
+        record(account, repo, "Created repository")
+    return repo
+
+
+def bytes_used(versions):
+    return versions.aggregate(total=Sum("size", default=0))["total"]
+
+
+def usage(used, limit):
+    percent = used * 100 // limit
+    return {"used": used, "limit": limit, "free": max(0, limit-used), "percent": percent,
+            "warning": next((n for n in (100, 90, 80) if percent >= n), None)}
+
+
+def repo_versions(repo):
+    return Version.objects.filter(file__repository=repo)
+
+
+def owner_versions(owner):
+    return Version.objects.filter(file__repository__managedrepository__owner=owner)
+
+
+class Conflict(ValidationError):
+    pass
+
+
+@transaction.atomic
+def commit(account, pk, name, data, message, base=None, action=None):
+    repo = lock_owner(access(account, pk, "write"))
+    access(account, pk, "write")
+    if not Account.objects.filter(pk=account.pk, status=Account.State.ACTIVE, is_active=True).exists():
+        raise PermissionDenied
+    validate_package(name, data)
+    if len(message) > 240:
+        raise ValidationError("Use a commit message of at most 240 characters.")
+    file = TrackedFile.objects.filter(repository=repo, file_path=name.casefold()).first()
+    history = Version.objects.filter(file=file)
+    head = history.defer("data").order_by("-pk").first()
+    if base is not None and base != (head.pk if head and file.status != "Deleted" else 0):
+        raise Conflict("The remote version changed. Review the latest version before pushing.")
+    size, digest = len(data), sha256(data).hexdigest()
+    if head and file.status != "Deleted" and head.content_hash == digest:
+        return head
+    for used, limit, label in (
+        (bytes_used(history), settings.DOCUMENT_BYTES, "Document"),
+        (bytes_used(repo_versions(repo)), settings.REPOSITORY_BYTES, "Repository"),
+        (bytes_used(owner_versions(repo.owner)), settings.ACCOUNT_BYTES, "Account"),
+    ):
+        if used + size > limit:
+            raise ValidationError(f"{label} storage limit exceeded.")
+    if file is None:
+        file = TrackedFile(repository=repo, file_path=name.casefold(), file_name=name, status="Tracked")
+    file.status = "Tracked"
+    file.current_hash = digest
+    file.save()
+    version = Version.objects.create(file=file, snapshot_path="", content_hash=digest, data=data,
+                                     size=size, author=account, message=message or "Document update")
+    repo.save(update_fields=["updated"])
+    record(account, repo, action or ("Committed new version" if head else "Uploaded document"))
+    return version
+
+
+@transaction.atomic
+def remove_working_file(account, pk, name, base):
+    repo = lock_owner(access(account, pk, "write"))
+    file = TrackedFile.objects.filter(repository=repo, file_path=name.casefold()).first()
+    if not file or file.status == "Deleted":
+        return
+    if Version.objects.filter(file=file).order_by("-pk").values_list("pk", flat=True).first() != base:
+        raise Conflict("The document changed before the deletion. Pull before pushing.")
+    file.status, file.current_hash = "Deleted", ""
+    file.save(update_fields=["status", "current_hash"])
+    repo.save(update_fields=["updated"])
+    record(account, repo, "Committed document removal")
+
+
+@transaction.atomic
+def delete_repository(repo):
+    repo = lock_owner(repo)
+    repo_versions(repo).delete()
+    TrackedFile.objects.filter(repository=repo).delete()
+    repo.delete()
+
+
+def document_rows(repo):
+    return TrackedFile.objects.filter(repository=repo).annotate(
+        size=Sum("snapshot__version__size", default=0), versions=Count("snapshot")
+    ).order_by("file_name")

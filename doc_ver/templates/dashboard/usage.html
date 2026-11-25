@@ -1,0 +1,3 @@
+<progress value="{{ storage.used }}" max="{{ storage.limit }}" aria-label="Storage used"></progress>
+<p>{{ storage.used|filesizeformat }} used of {{ storage.limit|filesizeformat }} · {{ storage.free|filesizeformat }} available ({{ storage.percent }}%)</p>
+{% if storage.warning %}<p class="notice">Storage has reached {{ storage.warning }}% of capacity.</p>{% endif %}

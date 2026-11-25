@@ -1,0 +1,194 @@
+import secrets
+from datetime import timedelta
+
+from django.conf import settings
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.db.models import Count, Sum
+from django.http import FileResponse, Http404
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods, require_POST
+from io import BytesIO
+
+from folio.models import TrackedFile
+from . import repositories as service
+from .accounts import audit, token_digest
+from .forms import MemberForm, RepositoryForm
+from .models import Account, Collaborator, DesktopToken, RepositoryVisit, Version
+from .packages import diff, text_changes
+from .views import page
+
+
+def listing(request):
+    repos = service.visible(request.user).filter(name__icontains=request.GET.get("q", "")[:100])
+    scope = request.GET.get("scope")
+    if scope == "mine":
+        repos = repos.filter(owner=request.user) if request.user.is_authenticated else repos.none()
+    if scope in ("public", "private"):
+        repos = repos.filter(public=scope == "public")
+    return render(request, "dashboard/list.html", {"title": "Repositories", "repos": repos.select_related("owner").order_by("name"),
+                  "count": request.user.repositories.count() if request.user.is_authenticated else 0, "limit": settings.REPOSITORY_LIMIT,
+                  "scopes": ("all", "mine", "public", "private")})
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def configure(request, pk=None):
+    repo = service.access(request.user, pk, "owner") if pk else None
+    initial = {f: getattr(repo, f) for f in RepositoryForm.base_fields} if repo else {}
+    form = RepositoryForm(request.POST or None, initial=initial)
+    if request.method == "POST" and form.is_valid():
+        try:
+            repo = service.save_repository(request.user, form.cleaned_data, pk)
+            return redirect("repository", pk=repo.pk)
+        except ValidationError as error:
+            form.add_error(None, error)
+    return page(request, "Repository settings" if repo else "Create repository", form, repo=repo,
+                members=repo.collaborator_set.select_related("account") if repo else [], member_form=MemberForm())
+
+
+@login_required
+@require_POST
+@transaction.atomic
+def member(request, pk):
+    repo = service.lock_owner(service.access(request.user, pk, "owner"))
+    form = MemberForm(request.POST)
+    if form.is_valid():
+        account = Account.objects.filter(username__iexact=form.cleaned_data["username"]).first()
+        if account and account.pk != repo.owner_id:
+            role = form.cleaned_data["role"]
+            if role == "remove":
+                Collaborator.objects.filter(repository=repo, account=account).delete()
+                DesktopToken.objects.filter(repository=repo, account=account).delete()
+            else:
+                Collaborator.objects.update_or_create(repository=repo, account=account, defaults={"role": role})
+            audit.info("Account %s changed membership for account %s on repository %s", request.user.pk, account.pk, pk)
+            return redirect("repo_settings", pk=pk)
+    messages.error(request, "Choose a registered collaborator and a valid role.")
+    return redirect("repo_settings", pk=pk)
+
+
+@login_required
+@require_POST
+def remove(request, pk):
+    service.delete_repository(service.access(request.user, pk, "owner"))
+    return redirect("repositories")
+
+
+def detail(request, pk, storage_only=False):
+    repo = service.access(request.user, pk)
+    if request.user.is_authenticated:
+        RepositoryVisit.objects.update_or_create(account=request.user, repository=repo)
+    rows = list(service.document_rows(repo))
+    for file in rows:
+        file.usage = service.usage(file.size, settings.DOCUMENT_BYTES)
+    folder = request.GET.get("folder", "").strip("/")
+    prefix = folder + "/" if folder else ""
+    contents = [row for row in rows if row.file_name.startswith(prefix)]
+    folders = sorted({row.file_name[len(prefix):].split("/")[0] for row in contents if "/" in row.file_name[len(prefix):]})
+    files = [row for row in contents if "/" not in row.file_name[len(prefix):]]
+    return render(request, "dashboard/repository.html", {"title": "Storage" if storage_only else repo.name, "repo": repo,
+        "rows": rows, "files": rows if storage_only else files, "folder": folder, "prefix": prefix, "folders": folders, "events": repo.activity_set.order_by("-created")[:25], "commits": service.repo_versions(repo).defer("data").select_related("file", "author").order_by("-pk")[:50], "versions": sum(f.versions for f in rows), "storage_only": storage_only,
+        "storage": service.usage(sum(f.size for f in rows), settings.REPOSITORY_BYTES),
+        "can_write": service.can_write(request.user, repo)})
+
+
+@login_required
+@require_POST
+def upload(request, pk):
+    service.access(request.user, pk, "write")
+    try:
+        file = request.FILES.get("document")
+        if getattr(request, "upload_too_large", False):
+            raise ValidationError("Document storage limit exceeded.")
+        if not file:
+            raise ValidationError("Choose a document.")
+        service.commit(request.user, pk, (request.POST.get("folder", "").strip() + "/" if request.POST.get("folder", "").strip() else "") + file.name, file.read(settings.DOCUMENT_BYTES+1), request.POST.get("message", ""))
+    except ValidationError as error:
+        messages.error(request, " ".join(error.messages))
+    return redirect("repository", pk=pk)
+
+
+def history(request, pk, file_id):
+    repo = service.access(request.user, pk)
+    file = get_object_or_404(TrackedFile, repository=repo, pk=file_id)
+    versions = Version.objects.filter(file=file).defer("data").select_related("author").order_by("-pk")
+    return render(request, "dashboard/history.html", {"title": file.file_name, "repo": repo, "file": file, "versions": versions,
+                  "head": versions.first(), "can_write": service.can_write(request.user, repo)})
+
+
+def download_response(version):
+    return FileResponse(BytesIO(bytes(version.data)), as_attachment=True, filename=version.file.file_name.rsplit('/', 1)[-1],
+                        content_type="application/octet-stream")
+
+
+@require_http_methods(["GET", "POST"])
+def version_action(request, pk, version_id, action):
+    if action not in ("download", "changes", "restore", "approve", "delete", "merge"):
+        raise Http404
+    read = action in ("download", "changes")
+    repo = service.access(request.user, pk, "read" if read else "owner" if action == "delete" else "write")
+    version = get_object_or_404(service.repo_versions(repo), pk=version_id)
+    file_id = version.file_id
+    if action == "download":
+        return download_response(version)
+    if action == "changes":
+        previous = Version.objects.filter(file_id=file_id, pk__lt=version_id).order_by("-pk").first()
+        before = previous.data if previous else None
+        changes = diff(before, version.data)
+        return render(request, "dashboard/changes.html", {"title": "Document changes", "repo": repo, "version": version,
+                      "changes": changes, "text_changes": text_changes(before, version.data, changes)})
+    if request.method != "POST":
+        from django.http import HttpResponseNotAllowed
+        return HttpResponseNotAllowed(["POST"])
+    with transaction.atomic():
+        repo = service.lock_owner(repo)
+        version = get_object_or_404(service.repo_versions(repo), pk=version_id)
+        if action == "delete":
+            version.delete()
+            latest = Version.objects.filter(file_id=file_id).order_by("-pk").first()
+            repo.save(update_fields=["updated"])
+            if not latest:
+                TrackedFile.objects.filter(pk=file_id).delete()
+                return redirect("repository", pk=pk)
+            TrackedFile.objects.filter(pk=file_id).exclude(status="Deleted").update(current_hash=latest.content_hash)
+        elif action == "approve":
+            if not version.approved:
+                version.approved, version.approved_by = True, request.user
+                version.save(update_fields=["approved", "approved_by"])
+                service.record(request.user, repo, "Approved document changes")
+        else:
+            try:
+                data = version.data
+                base = None
+                if action == "merge":
+                    upload = request.FILES.get("document")
+                    if not upload:
+                        raise ValidationError("Choose the merged document.")
+                    data = upload.read(settings.DOCUMENT_BYTES+1)
+                    base = version.pk
+                service.commit(request.user, pk, version.file.file_name, bytes(data),
+                               f"{action.title()} version {version.pk}", base,
+                               "Merged document changes" if action == "merge" else "Restored version")
+            except ValidationError as error:
+                messages.error(request, " ".join(error.messages))
+    return redirect("history", pk=pk, file_id=file_id)
+
+
+@login_required
+@never_cache
+@require_http_methods(["GET", "POST"])
+def clone(request, pk):
+    repo = service.access(request.user, pk)
+    token = None
+    if request.method == "POST":
+        token = secrets.token_urlsafe(32)
+        audit.info("Account %s requested a desktop token for repository %s", request.user.pk, pk)
+        DesktopToken.objects.filter(expires__lte=timezone.now()).delete()
+        DesktopToken.objects.create(digest=token_digest(token), account=request.user, repository=repo,
+            expires=timezone.now()+timedelta(hours=1), session_hash=request.user.get_session_auth_hash())
+    return render(request, "dashboard/clone.html", {"title": "Clone and synchronize", "repo": repo, "token": token})

@@ -1,0 +1,167 @@
+from django.conf import settings
+from django.contrib import messages
+from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.views import PasswordChangeView, PasswordResetConfirmView
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
+from django.db.models import Count, Sum
+from django.http import Http404, HttpResponse
+from django.shortcuts import redirect, render
+from django.utils import timezone
+from django.views.decorators.http import require_http_methods, require_POST
+
+from . import accounts, forms, repositories
+from .activity import summary
+from .models import Account, DeletionRequest
+
+
+class ChangePassword(PasswordChangeView):
+    def form_valid(self, form):
+        result = super().form_valid(form)
+        accounts.audit.info("Account %s changed password", self.request.user.pk)
+        return result
+
+
+class ResetPassword(PasswordResetConfirmView):
+    def form_valid(self, form):
+        result = super().form_valid(form)
+        accounts.audit.info("Account %s completed password recovery", self.user.pk)
+        return result
+
+
+def page(request, title, form=None, **context):
+    return render(request, "dashboard/form.html", {"title": title, "form": form, **context})
+
+
+@require_http_methods(["GET", "POST"])
+def register(request):
+    form = forms.Register(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        try:
+            with transaction.atomic():
+                form.save()
+        except IntegrityError:
+            form.add_error(None, "An account already uses one of these identifiers.")
+        else:
+            messages.success(request, "Account created. Sign in to continue.")
+            return redirect("login")
+    return render(request, "dashboard/account_form.html", {"form": form, "title": "Create account", "registering": True})
+
+
+@require_http_methods(["GET", "POST"])
+def sign_in(request):
+    form = forms.Login(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        account = authenticate(request, username=form.cleaned_data["identifier"], password=form.cleaned_data["password"])
+        if account:
+            with transaction.atomic():
+                locked = Account.objects.select_for_update().filter(pk=account.pk, password=account.password,
+                                                                     is_active=True).first()
+                if locked and (locked.status != Account.State.PENDING or
+                               DeletionRequest.objects.filter(account=locked, expires__gt=timezone.now()).exists()):
+                    if locked.status == Account.State.DEACTIVATED:
+                        locked.status = Account.State.ACTIVE
+                        locked.save(update_fields=["status"])
+                        accounts.audit.info("Account %s reactivated", locked.pk)
+                    login(request, locked, backend=account.backend)
+                    request.session.set_expiry(settings.SESSION_COOKIE_AGE if request.POST.get("remember") else 0)
+                    return redirect("recovery" if locked.status == Account.State.PENDING else "dashboard")
+        form.add_error(None, "Unable to sign in. Check your credentials or try again later.")
+    return render(request, "dashboard/account_form.html", {"form": form, "title": "Sign in"})
+
+
+@login_required
+def overview(request, section="Dashboard"):
+    count = request.user.repositories.count()
+    storage = repositories.usage(repositories.bytes_used(repositories.owner_versions(request.user)), settings.ACCOUNT_BYTES)
+    versions = repositories.owner_versions(request.user)
+    counts = versions.aggregate(documents=Count("file_id", distinct=True), versions=Count("pk"))
+    visits = repositories.visible(request.user).filter(repositoryvisit__account=request.user).order_by("-repositoryvisit__accessed")[:6]
+    return render(request, "dashboard/dashboard.html", {**counts, "visits": visits, "updated": request.user.repositories.order_by("-updated")[:6],
+                  "repo_storage": request.user.repositories.annotate(used=Sum("trackedfile__snapshot__version__size", default=0)),
+                  "commits": counts["versions"], "title": section, "activity": summary(request.user),
+                  "count": count, "remaining": max(0, settings.REPOSITORY_LIMIT-count), "storage": storage})
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def settings_page(request):
+    form = forms.ContactForm()
+    profile = forms.Profile(instance=request.user)
+    if request.method == "POST":
+        action = request.POST.get("action")
+        try:
+            if action == "profile":
+                profile = forms.Profile(request.POST, instance=request.user)
+                if profile.is_valid():
+                    profile.save(commit=False).save(update_fields=["username", "bio", "timezone"])
+                    messages.success(request, "Profile updated.")
+                    return redirect("settings")
+            elif action == "contact":
+                form = forms.ContactForm(request.POST)
+                if form.is_valid():
+                    if not request.user.check_password(form.cleaned_data["password"]):
+                        raise ValidationError("Incorrect current password.")
+                    accounts.challenge(request.user, form.cleaned_data["field"], form.cleaned_data["target"])
+                    messages.success(request, "A verification code was sent to the new contact.")
+            elif action == "verify":
+                accounts.confirm_contact(request.user, request.POST.get("field"), request.POST.get("code", ""))
+                messages.success(request, "Contact verified and updated.")
+            elif action == "picture":
+                from .pictures import thumbnail
+                request.user.picture = thumbnail(request.FILES.get("picture"))
+                request.user.save(update_fields=["picture"])
+                messages.success(request, "Profile picture updated.")
+            if (not form.is_bound or not form.errors) and (not profile.is_bound or not profile.errors):
+                return redirect("settings")
+        except ValidationError as error:
+            messages.error(request, " ".join(error.messages))
+        except IntegrityError:
+            messages.error(request, "This contact is already registered.")
+    return render(request, "dashboard/settings.html", {"title": "Account settings", "form": form, "profile": profile})
+
+
+@login_required
+def picture(request):
+    if not request.user.picture:
+        raise Http404
+    return HttpResponse(bytes(request.user.picture), content_type="image/png")
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def suspend(request, permanent=False):
+    form = forms.ConfirmPassword(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        if request.user.check_password(form.cleaned_data["password"]):
+            accounts.suspend(request.user, permanent)
+            logout(request)
+            return redirect("login")
+        form.add_error("password", "Incorrect password.")
+    title = "Request permanent deletion" if permanent else "Deactivate account"
+    note = ("You have 30 days to sign in and cancel. After that, your account, repositories and files will be permanently deleted."
+            if permanent else "All sessions will end. Your data will be available when you next sign in.")
+    return page(request, title, form, note=note)
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def recovery(request):
+    with transaction.atomic():
+        pending = DeletionRequest.objects.select_for_update().filter(account=request.user).first()
+        if not pending:
+            return redirect("dashboard")
+        if pending.expires <= timezone.now():
+            logout(request)
+            return redirect("login")
+        if request.method == "POST":
+            account = pending.account
+            account.status = Account.State.ACTIVE
+            account.save(update_fields=["status"])
+            pending.delete()
+            accounts.revoke(account)
+            login(request, account, backend="user.accounts.IdentifierBackend")
+            accounts.audit.info("Account %s cancelled deletion", account.pk)
+            return redirect("dashboard")
+    return page(request, "Cancel account deletion", note=f"Your account is scheduled for deletion on {pending.expires:%Y-%m-%d %H:%M %Z}.")

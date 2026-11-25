@@ -1,4 +1,6 @@
 db.sqlite3
+.folio-secret
+collected-static/
 /doc_ver/doc_ver/__pycache__
 /venv
 /build/
@@ -8,5 +10,4 @@ __pycache__/
 *.pyc
 !/folio/migrations/
 !/folio/migrations/*.py
-/folio/migrations
 dist/

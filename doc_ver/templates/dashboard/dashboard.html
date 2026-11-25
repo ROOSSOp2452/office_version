@@ -1,0 +1,13 @@
+{% extends 'dashboard/base.html' %}{% block content %}
+{% if title != 'Activity' %}<div class="cards"><section><h2>{{ user.username }}</h2>{% if user.picture %}<img src="{% url 'picture' %}" alt="Profile picture" width="72">{% endif %}
+<p>{{ user.bio }}</p><p>{{ user.timezone }}</p><p>{{ user.email }} · {{ user.mobile }}</p><p>Joined {{ user.date_joined|date }} · Last signed in {{ user.last_login }}</p></section>
+<section><h2>Repository usage</h2><p>{{ count }} used · {{ remaining }} remaining</p><a href="{% url 'repo_new' %}">Create repository</a>
+{% include 'dashboard/usage.html' %}</section></div>{% endif %}
+{% if title == 'Dashboard' %}<section><h2>Document history</h2><p>{{ documents }} documents ? {{ versions }} versions ? {{ commits }} commits</p></section>
+<div class="cards"><section><h2>Recently accessed</h2>{% for repo in visits %}<p><a href="{% url 'repository' repo.pk %}">{{ repo.name }}</a></p>{% empty %}<p>No visits yet.</p>{% endfor %}</section><section><h2>Recently updated</h2>{% for repo in updated %}<p><a href="{% url 'repository' repo.pk %}">{{ repo.name }}</a> ? {{ repo.updated }}</p>{% empty %}<p>No repositories yet.</p>{% endfor %}</section></div>{% endif %}
+{% if title == 'Dashboard' %}<section><h2>Storage by repository</h2>{% for repo in repo_storage %}<p><a href="{% url 'storage' repo.pk %}">{{ repo.name }}</a> ? {{ repo.used|filesizeformat }}</p>{% empty %}<p>No repository storage in use.</p>{% endfor %}</section>{% endif %}
+<section><h2>Contributions</h2><div class="metrics"><p><b>{{ activity.total }}</b>Total</p><p><b>{{ activity.current }} days</b>Current streak</p><p><b>{{ activity.longest }} days</b>Longest streak</p></div>
+<div class="heatwrap"><div class="heatmap" aria-label="Daily contributions over the past year">{% for day,count,level in activity.heatmap %}<span class="l{{ level }}" title="{{ day|date:'Y-m-d' }} · {{ count }} contributions"></span>{% endfor %}</div></div>
+<p>Today {{ activity.daily }} · This week {{ activity.weekly }} · This month {{ activity.monthly }} · This year {{ activity.yearly }}</p></section>
+<section><h2>Recent activity</h2>{% for event in activity.recent %}<p>{{ event.action }} · {{ event.created }}
+{% if event.repository %} · {{ event.repository.name }}{% endif %}</p>{% empty %}<p>No contributions yet.</p>{% endfor %}</section>{% endblock %}
