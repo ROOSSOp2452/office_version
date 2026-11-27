@@ -3,7 +3,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from user.accounts import audit, revoke
-from user.models import Account, DeletedAccount, DeletionRequest
+from user.models import Account, DeletedAccount, DeletionRequest, PendingObjectDeletion
+from user.object_store import delete_pending
 from user.repositories import delete_repository
 
 
@@ -25,4 +26,6 @@ class Command(BaseCommand):
                 DeletedAccount.objects.create()
                 count += 1
                 transaction.on_commit(lambda: audit.info("Permanently removed an expired account"))
-        self.stdout.write(f"Deleted {count} expired account(s).")
+        for pk in PendingObjectDeletion.objects.values_list("pk", flat=True).iterator():
+            delete_pending(pk)
+        self.stdout.write(f"Deleted {count} expired account(s). Storage deletions pending: {PendingObjectDeletion.objects.count()}.")

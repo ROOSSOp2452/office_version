@@ -7,8 +7,8 @@
 <link rel="stylesheet" href="{% static 'user/folio.css' %}"></head>
 <body><div class="wrapper"><header class="app-topbar"><div class="container-fluid topbar-menu">
 <div class="d-flex align-items-center gap-2"><button class="button-collapse-toggle d-xl-none" aria-label="Open navigation"><i data-lucide="menu"></i></button>
-<a class="fw-bold fs-xl text-body" href="{% url 'dashboard' %}">Folio History</a></div>
-<div class="d-flex align-items-center gap-2"><button id="light-dark-mode" class="topbar-link" aria-label="Switch theme"><i data-lucide="sun-moon"></i></button>
+<a class="fw-bold fs-xl text-body" href="{% url 'landing' %}">Folio History</a></div>
+<div class="d-flex align-items-center gap-2"><a href="{% url 'landing' %}">Desktop application</a><button id="light-dark-mode" class="topbar-link" aria-label="Switch theme"><i data-lucide="sun-moon"></i></button>
 {% if user.is_authenticated %}<span>{{ user.username }}</span><form method="post" action="{% url 'logout' %}">{% csrf_token %}<button>Sign out</button></form>
 {% else %}<a href="{% url 'repositories' %}">Repositories</a><a href="{% url 'login' %}">Sign in</a><a href="{% url 'register' %}">Register</a>{% endif %}</div></div></header>
 <aside class="sidenav-menu"><div class="scrollbar" data-simplebar><ul class="side-nav">

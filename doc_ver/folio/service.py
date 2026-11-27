@@ -7,9 +7,15 @@ from django.conf import settings
 from django.db import transaction
 
 from . import storage
-from .documents import compare
-from .models import Commit, CommitFile, DocumentChange, Repository, Snapshot, TrackedFile
+from .office_diff import compare_file
+from .models import Branch, Commit, CommitFile, DocumentChange, Repository, Snapshot, TrackedFile
 from .monitor import inventory, stable_files
+
+
+def current_branch(repo):
+    branch, _ = Branch.objects.get_or_create(repository=repo, name=repo.active_branch,
+        defaults={"head": repo.commit_set.last()})
+    return branch
 
 
 def manifest(commit):
@@ -24,6 +30,17 @@ def changes(repo):
         "file_path", "status", "current_hash", "previous_path", "pending"))
 
 
+def storage_usage(repo, filename=None):
+    sizes = Snapshot.objects.filter(file__repository=repo).values_list("file__file_path","content_hash")
+    used = total = 0
+    for path, digest in sizes:
+        size = storage.blob_path(digest).stat().st_size
+        total += size
+        if path == filename:
+            used += size
+    return used, total
+
+
 def signature(rows):
     return [(r["file_path"], r["status"], r["current_hash"], r["previous_path"]) for r in rows]
 
@@ -34,7 +51,7 @@ def scan(repo):
     if not root.is_dir():
         raise FileNotFoundError(f"Repository folder unavailable: {root}")
     files = stable_files(root)
-    head = manifest(repo.commit_set.last())
+    head = manifest(current_branch(repo).head)
     tracked = {r.file_path: r for r in repo.trackedfile_set.all()}
     removed = defaultdict(list)
     added = defaultdict(list)
@@ -54,7 +71,7 @@ def scan(repo):
             if not cached or cached.current_hash != key or not storage.blob_path(key).exists():
                 old_snapshot = head.get(path)
                 before = storage.load(old_snapshot.content_hash) if old_snapshot else None
-                new_diffs[path] = compare(before, data)
+                new_diffs[path] = compare_file(path, before, data)
                 storage.store(data)
     if inventory(root) != files:
         raise OSError("Files changed during the scan. Refreshing again shortly.")
@@ -76,7 +93,7 @@ def scan(repo):
         if key != old_key:
             diff = new_diffs.get(path)
             if diff is None:
-                diff = compare(storage.load(old_key) if old_key else None,
+                diff = compare_file(path, storage.load(old_key) if old_key else None,
                                storage.load(key) if key else None)
         TrackedFile.objects.update_or_create(repository=repo, file_path=path, defaults={
             "file_name": Path(path).name, "current_hash": key, "status": state,
@@ -94,23 +111,42 @@ def scan(repo):
 
 
 @transaction.atomic
-def record(repo, message, expected=None, baseline=False):
+def record(repo, message, expected=None, baseline=False, selected=None, description='', merge_parent=None, expected_files=None):
+    if len(message.strip()) > 240 or len(description)>8192:
+        raise ValueError("Use up to 240 characters for the summary and 8192 for the description.")
     if not message.strip():
         raise ValueError("Enter a commit message.")
     rows = scan(repo)
+    if expected_files is not None:
+        actual = dict(repo.trackedfile_set.exclude(current_hash="").values_list("file_path","current_hash"))
+        if actual != expected_files:
+            raise ValueError("Working documents changed during the merge. Review the working copy.")
     if expected is not None and signature(rows) != expected:
         raise ValueError("The working files changed. Review the refreshed changes before committing.")
-    if not rows and not baseline:
+    if not rows and not baseline and not merge_parent:
         raise ValueError("There are no pending changes.")
-    parent = repo.commit_set.last()
+    branch = current_branch(repo)
+    parent = branch.head
+    paths = {r["file_path"] for r in rows}
+    selected = paths if selected is None else set(selected)
+    if not selected.issubset(paths) or (rows and not selected):
+        raise ValueError("Select at least one reviewed document.")
+    selected.update(r["previous_path"] for r in rows if r["file_path"] in selected and r["previous_path"])
     old = manifest(parent)
-    commit = Commit.objects.create(repository=repo, commit_message=message.strip(), parent_commit=parent)
+    commit = Commit.objects.create(repository=repo, commit_message=message.strip(), parent_commit=parent, description=description, merge_parent=merge_parent)
     for file in repo.trackedfile_set.all():
         snap = old.get(file.file_path)
+        if file.file_path not in selected:
+            if snap:
+                CommitFile.objects.create(commit=commit, file=file, snapshot=snap, change_type="Unmodified")
+            continue
         if file.status == "Unmodified" and not snap:
             continue
         if file.current_hash and (not snap or snap.content_hash != file.current_hash):
-            storage.load(file.current_hash)
+            size = len(storage.load(file.current_hash))
+            used, total = storage_usage(repo, file.file_path)
+            if used + size > 10 * 1024**2 or total + size > 20 * 1024**2:
+                raise ValueError("Document (10 MiB) or repository (20 MiB) history limit exceeded.")
             snap = Snapshot.objects.create(file=file, snapshot_path=str(storage.blob_path(file.current_hash)),
                                            content_hash=file.current_hash)
         if not file.current_hash:
@@ -122,7 +158,9 @@ def record(repo, message, expected=None, baseline=False):
             DocumentChange(entry=entry, snapshot=snap, change_type=a, element_type=k,
                            element_location=loc, old_content=x, new_content=y)
             for a,k,loc,x,y in file.pending])
-    repo.trackedfile_set.update(status="Unmodified", pending=[], previous_path="")
+    branch.head = commit
+    branch.save(update_fields=["head"])
+    repo.trackedfile_set.filter(file_path__in=selected).update(status="Unmodified", pending=[], previous_path="")
     return commit
 
 
@@ -150,7 +188,7 @@ def compare_commits(left, right):
         if first != last:
             state = "Modified" if first and last else "Added" if last else "Deleted"
             rows.append(dict(file_path=path, status=state, previous_path="",
-                             pending=compare(storage.load(first) if first else None,
+                             pending=compare_file(path, storage.load(first) if first else None,
                                              storage.load(last) if last else None)))
     return rows
 
@@ -164,7 +202,7 @@ def restore(commit, path):
     target = root / path
     if not target.resolve().is_relative_to(root) or target.is_symlink():
         raise ValueError("Cannot restore outside the repository.")
-    head = manifest(commit.repository.commit_set.last()).get(path)
+    head = manifest(current_branch(commit.repository).head).get(path)
     if target.exists():
         actual = storage.digest(target.read_bytes())
         if actual == snap.content_hash:

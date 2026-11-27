@@ -1,95 +1,87 @@
 # Folio History
 
-Folio History is a native Windows application for tracking DOCX documents edited in external programs. It uses PySide6 for the interface, Watchdog for filesystem notifications, and Django's ORM with SQLite in the desktop process. Local operations work offline.
+Folio History tracks Word, Excel and PowerPoint documents edited in Microsoft Office, WPS or another OOXML-compatible editor. The Windows desktop app keeps working files in the selected directory and records local commits in SQLite with SHA-256 verified snapshots. The Django service hosts accounts, shared repositories, branch history and merge reviews.
 
-For the web dashboard, desktop synchronization, deployment settings and test commands, see [Django account and repository server](#django-account-and-repository-server).
+## Windows installation
 
-## Run the Windows build
+Open **Desktop application** on the website or visit `/welcome/`. **Download Desktop Application** serves `dist/FolioHistorySetup.exe`. Run the installer and confirm to install version 1.1.0 for your Windows account. Launch **Folio History** from the Start menu. The installer registers the **Open in Desktop Application** link. Windows 10 or 11 x64 is required. A separate Python installation is needed only for source development.
 
-Open `dist\FolioHistory\FolioHistory.exe`. When distributing the application, copy the **entire FolioHistory folder**, including `_internal`. The packaged app includes Python and its runtime libraries.
+## Run the server and desktop from source
 
-1. Choose **Add folder…** and select an existing document folder, or choose **Create repository** for a new empty folder. Folio scans subfolders and commits an initial baseline.
-2. Open a tracked document in your usual editor. Change a line, add another, then save. Leave Folio running while you work, or reopen it to rescan after an offline edit.
-3. Select the file in **Changes**. The two location numbers refer to positions in the original and revised documents, starting at 1. Double-click a row to read its full contents.
-4. Enter a message and choose **Commit all changes**. This includes new documents, shown as **Untracked** until their first **Added** commit. A change during commit review requires a fresh review.
-5. In **History**, choose the **From** and **To** commits, then **Compare**. The file selector beneath the commit selectors lists the files changed in the destination commit. The bottom selector includes every document present at that commit.
-6. Choose a version in the bottom selector and click **Restore document…**. Confirm to restore that document at its historical path. Commit pending edits or deletions affecting that path first. Restoration becomes a working change against the current commit. Commit it explicitly to record it.
-
-Use the repository selector to switch folders. **Settings…** shows the active folder, history location and fallback scan interval. Closing the window stops monitoring.
-
-## Install and build from source
-
-Use 64-bit Windows with Python 3.12. From the project folder in PowerShell:
+From the directory containing `manage.py`, use Python 3.12 x64 in PowerShell.
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe launch.py
-```
-
-Build the windowed executable with:
-
-```powershell
-.\.venv\Scripts\python.exe build_exe.py
-```
-
-Close the packaged application before rebuilding. PyInstaller replaces the generated distribution folder on a rebuild. The source and packaged versions use the same per-user history store by default.
-
-## Storage and recovery
-
-The application creates `%LOCALAPPDATA%\FolioHistory` on first launch. It contains the SQLite database, SHA-256 objects and application log. The `FOLIO_HOME` environment variable selects an alternate store before startup. Keep the store separate from tracked folders. To back up repository history, close Folio and copy the whole store. Back up the working folders separately to preserve edits since the last scan.
-
-Each commit has a parent, timestamp and complete manifest. Identical DOCX byte streams share a stored object across files and commits. The app validates hashes on reads and keeps the entire original DOCX package. Working changes and their semantic differences are cached separately. The POC retains cached objects, so repeated editing increases disk usage. The store uses local filesystem hard links when publishing new objects and is intended for an NTFS Windows profile.
-
-Watchdog events trigger a debounced background scan. Folio checks directory inventories across a quiet interval, hashes complete files, validates changed DOCX packages and checks the inventory again. Temporary Office names are ignored. A locked or incomplete file postpones the scan, including other changes in the same scan, and the app retries. A periodic full scan also detects missed events. Only the selected repository is monitored live.
-
-Restore verifies the stored SHA-256 before writing. For an existing file it uses Windows ReplaceFileW to preserve displaced bytes until it verifies their hash. If another editor changed the file during replacement, Folio reports the path of the preserved backup.
-
-## Comparison scope
-
-Body text is compared line by line. Enter and Shift+Enter each start a numbered line, including blank lines. Automatic wrapping depends on the editor layout and stays within the same numbered line. Table comparisons use top-level cell text. Image comparison tracks embedded media part names and hashes. Header, footer, formatting, comments, tracked revisions and drawing layout can affect the file hash without producing a semantic diff. Complete snapshots retain those features. Exact line moves and unique same-content file renames are inferred. An edited rename or ambiguous duplicate may appear as a deletion and an addition. Text comparison aligns unmatched lines within each changed block.
-
-## Verification
-
-```powershell
-.\.venv\Scripts\python.exe -m unittest discover -v
-.\.venv\Scripts\python.exe -m tests.packaged_check
-.\.venv\Scripts\python.exe -m tests.editor_check
-```
-
-The suite uses disposable stores and documents. It covers the desktop workflow, snapshots, change detection, stable atomic replacement, repeated scans, history, comparison, restart, stale commit review and safe restoration. After building, the packaged check launches the EXE twice and verifies that its background scanner detects an external edit. The editor check drives installed Microsoft Word through COM, checks the observed edit, commits, restores and reopens the document. An installation exposing the WPS Writer COM interface can use `python -m tests.editor_check kwps.Application`.
-
-For a manual compatibility check, use a disposable document with text, an image and a table. Initialize its folder, save an edit in Word, inspect the diff and commit. Restore the baseline and reopen it in Word. Commit the restoration, then repeat the same sequence on the same document using WPS Writer. Check the line numbers, restored formatting and image, and the new pending change after restoration.
-
-This machine passed the automated real-Word round trip. WPS compatibility requires validation on a machine with WPS Writer installed.
-
-## Source layout
-
-- `launch.py` initializes the local store, applies migrations, acquires a single-instance lock and opens the window.
-- `folio/window.py` and `folio/diff_table.py` implement the desktop views and asynchronous work dispatch.
-- `folio/monitor.py` handles Watchdog events and stable inventory checks.
-- `folio/documents.py` extracts DOCX content and computes semantic differences.
-- `folio/storage.py` maintains verified, content-addressed objects.
-- `folio/service.py` manages repositories, scans, transactional commits, comparisons and restoration.
-- `folio/models.py` and `folio/migrations/` define the persistent schema.
-- `build_exe.py` and `packaging_hooks/` package the desktop application. The Django web server uses its own settings and database alongside the desktop entry point.
-
-## Django account and repository server
-
-Run these PowerShell commands from the directory containing `manage.py`. The existing Python 3.12 environment and pinned requirements cover both the server and the Windows client.
-
-```powershell
-# For a new checkout
 py -3.12 -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements.txt
-
-# Start a local server with development static-file serving
 $env:DJANGO_DEBUG = '1'
 .\venv\Scripts\python.exe manage.py migrate
 .\venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000
 ```
 
-Open [local registration](http://127.0.0.1:8000/register/), create an account, and create a repository from the dashboard. Owners manage visibility, members and retention. Readers can download and clone. Editors can upload, approve, restore, merge and push. Anyone can browse public repositories and download their individual versions. Cloning and synchronization require authentication. A merge accepts the document the editor has combined locally against the displayed head version.
+Visit `http://127.0.0.1:8000/welcome/`. In another shell, run `.\venv\Scripts\python.exe launch.py`. The web and desktop processes use separate settings and databases. Deploy the server behind HTTPS. The Windows client accepts plain HTTP only on loopback.
+
+## Work locally and collaborate
+
+1. **Create repository** makes a new directory. Set its name, description and intended visibility. **Add folder** baselines existing documents, including subfolders. The active folder is monitored while Folio is open. A full scan at startup also picks up offline changes.
+2. Edit DOCX, XLSX or PPTX files in your usual editor. Folio waits for a quiet interval, checks the inventory before and after parsing, hashes the original packages and ignores Office lock files. Review changed files under **Changes**. Clear the checkbox beside any file you want to leave pending. Enter a summary and optional description, then choose **Commit selected**.
+3. Open **Account**, choose **Sign in** and enter the server origin. Sign in to the existing website using your username, email or mobile, then authorize the application. A one-time code returns to a temporary loopback listener. The Windows client verifies state and exchanges the code with its PKCE verifier. Windows Credential Manager stores the rotating refresh token. **Sign out** revokes the session. Account settings can revoke all desktop sessions. Password changes and account suspension also invalidate desktop credentials.
+4. Choose **Remote sync ? Publish repository** to create the server repository and upload local branch history. A retry of repository creation uses the same publication identifier. For a web repository, use **Open in Desktop Application**, or choose **Remote sync ? Clone**, paste the repository API URL and choose an empty destination.
+5. **Status** and **Fetch** update local history and show how many commits the selected branch is ahead or behind. **Push** sends committed snapshots. **Pull** integrates a fast-forward into a clean working directory. **Sync** pulls and pushes. If both sides have commits, fetch, use **Branch ? Merge** with the fetched remote branch, review the result, then push. The server compares the expected branch head inside a transaction. Retry an interrupted transfer after reconnecting.
+6. Use the **Branch** button to create a branch from a commit, switch, compare, rename, merge, delete or revert the latest commit. Switching to a fetched branch creates its local tracking branch. Publish a new branch with **Push**. Remote rename and delete are explicit operations. The default branch is `main`.
+7. **History** compares two commits and restores a single document at its historical path. Restoration is a working change until committed. On the web, **Branches and reviews** provides branch files, text previews, commit history, merge requests and conflict review. Existing file histories, downloads, ZIP archives and document approvals remain available in the repository overview.
+
+## Document comparison and merging
+
+Word comparison covers lines, sentence changes, paragraph text, tables, media and formatting properties. Excel comparison shows worksheets, cell values, formulas and style identifiers. PowerPoint comparison shows slides, shapes, text, tables and package changes. Package-part hashes expose additional binary or structural changes. Browser previews show up to 100 extracted text changes and are intended for review. Download the original package for full Office layout fidelity.
+
+The merger finds a common ancestor and combines independent file changes. For compatible packages it also merges independent edits within unchanged XML structures, including Word and slide text and supported spreadsheet cells. Both original branch snapshots remain in history. Overlapping edits can be resolved by choosing the current or incoming file, choosing individual supported text changes, or supplying a document merged in the desktop editor. Changes to package structure, complex formatting, embedded media or unsupported formulas can require whole-document resolution. A successful merge records both parent commits.
+
+## Storage and packaging
+
+The desktop stores its database, verified snapshot objects and log under `%LOCALAPPDATA%\FolioHistory`. Set `FOLIO_HOME` before launch to use a separate store. Back up the store and working folders. Byte limits are 10 MiB across versions of a logical file and 20 MiB per repository. An account can own ten remote repositories. Committed historical data continues to consume storage after a working file is removed.
+
+Graph object bytes default to the Django database. Set `FOLIO_GRAPH_STORAGE_DIR` to a private directory to archive graph objects through Django file storage, or configure a private storage alias in `STORAGES` and set `FOLIO_GRAPH_STORAGE_ALIAS`. Keep that alias available for previously archived objects. Archive writes run after database commit and preserve the database copy when an archive write fails. Back up the private storage together with the web database. The existing document-version download API retains its database-backed originals.
+
+Build the Windows application and its installer with the project environment:
+
+```powershell
+.\venv\Scripts\python.exe build_exe.py
+```
+
+PyInstaller builds `dist/FolioHistory/FolioHistory.exe` with its runtime directory. The build then uses the Windows .NET Framework 4.x x64 C# compiler to embed that distribution in `dist/FolioHistorySetup.exe`. Copy the setup executable to the server's `dist` directory, or set the Django `DESKTOP_INSTALLER` setting to its absolute path. The installer is unsigned.
+
+## Desktop API
+
+| Method and route | Inputs and result |
+|---|---|
+| GET, POST `/desktop/authorize/` | Browser session, URL parameters `port`, `state`, `challenge`. GET shows consent. CSRF-protected POST returns a two-minute, single-use code and state to the loopback callback. The challenge is unpadded base64url of the SHA-256 verifier digest. |
+| POST `/api/desktop/token/` | Form fields `grant_type=authorization_code`, `code`, `verifier`. Returns `access_token`, `refresh_token`, `expires_in` and username. Access tokens last 15 minutes. Refresh with `grant_type=refresh_token` and `refresh_token` within 30 days. Revoke using `grant_type=revoke` and the refresh token. |
+| GET, POST `/api/desktop/repositories/` | Bearer access token. GET lists visible repositories. POST form fields `name`, `description`, `public` and optional UUID `publish_key` create or recover the requesting owner's publication. |
+| GET `/api/repositories/<id>/graph/` | Bearer access token. Returns branch heads in `refs` and immutable commit objects in `nodes`. Each node has a message, description, ISO date, ordered parent identifiers and a path-to-SHA-256 manifest. |
+| GET `/api/repositories/<id>/graph/?object=<sha256>` | Exact authorized document bytes. Clients verify the digest before recording the snapshot. |
+| POST `/api/repositories/<id>/graph/` | JSON fields `branch`, expected `base` (null for a new head), `head`, parent-first `nodes`, and `objects` mapping missing digests to base64 bytes. Commit identifiers hash sorted, ASCII-escaped compact JSON. Success returns the graph. A stale head returns HTTP 409. A failed push rolls back. |
+| POST `/api/repositories/<id>/graph/` | To maintain published branches send `operation=rename` or `delete`, `branch`, expected `base` and, for rename, `target` in JSON. |
+| GET, POST `/api/repositories/<id>/` | Legacy working-copy manifest and per-document upload/removal. The one-hour repository token and **Legacy working copy** desktop workflow remain supported. GET `versions/<version_id>/` under this URL downloads the exact version. |
+
+Readers can fetch and clone. Owners and write collaborators can push and review merges. Visibility, collaborator administration and deletion remain owner operations.
+
+## Verification
+
+```powershell
+$env:FOLIO_TEST_DATABASE = Join-Path $env:TEMP ([guid]::NewGuid().ToString() + '.sqlite3')
+.\venv\Scripts\python.exe manage.py test
+.\venv\Scripts\python.exe manage.py check
+.\venv\Scripts\python.exe manage.py makemigrations --check --dry-run
+.\venv\Scripts\python.exe -m unittest tests.test_workflow
+.\venv\Scripts\python.exe -m unittest tests.test_desktop
+.\venv\Scripts\python.exe -m unittest tests.test_office_branches
+.\venv\Scripts\python.exe -m tests.packaged_check
+.\venv\Scripts\python.exe -m tests.editor_check
+```
+
+Run desktop suites in separate processes to isolate their SQLite fixtures. The last command uses installed Microsoft Word. Pass `--format xlsx` or `--format pptx` to exercise installed Excel or PowerPoint. To exercise WPS Writer on a machine where its COM interface is registered, supply `kwps.Application` to the same command.
+
+## Account service and deployment
 
 **Configuration**
 
@@ -106,34 +98,9 @@ Open [local registration](http://127.0.0.1:8000/register/), create an account, a
 
 Serve `STATIC_ROOT` at `/static/` after `manage.py collectstatic` in deployment. The Django security logger `django.security.folio` sends audit events to standard error. Configure the service to retain these logs. The web database holds the original version bytes and normalized avatar thumbnails, so database backups contain private files. Manage access and retention for those backups separately.
 
-**Database and routes**
-
-The server reuses `folio.Repository`, `TrackedFile` and `Snapshot`. `ManagedRepository` extends a repository with ownership, name uniqueness and visibility. `Version` extends a snapshot with the original bytes, size, commit message, author and approval. Each accepted content change creates one document commit. Repository, document and account totals are calculated from retained versions. SQLite acquires an immediate write transaction before quota checks. The desktop's separate offline history database retains its existing schema.
-
-`Account` owns repositories, activity, visit timestamps, verification challenges and deletion requests. Collaborator rows relate an account to a repository with a read or write role. Desktop tokens store a digest, scope and expiry. A session epoch invalidates prior credentials on lifecycle changes. Permanent deletion removes owner data and membership rows. Contributions to another owner's documents retain the document and clear the deleted author's reference. The completion audit contains a timestamp and status.
-
-| Entry point | Workflow |
-|---|---|
-| `/`, `/activity/`, `/profile/` | Live dashboard, contribution calendar and personal profile |
-| `/register/`, `/login/`, `/logout/` | Registration, identifier login and POST logout |
-| `/password/forgot/`, `/password/reset/<uid>/<token>/`, `/password/change/` | Password recovery and authenticated password change |
-| `/settings/`, `/settings/deactivate/`, `/settings/delete/`, `/recovery/` | Profile updates, verified contacts and account lifecycle |
-| `/repositories/`, `/repositories/new/` | Search, scope filters and creation |
-| `/repositories/<id>/` | File explorer, folder navigation, commits and repository activity |
-| Under the repository URL: `settings/`, `members/`, `delete/`, `upload/`, `storage/`, `archive/` | Owner settings, collaborators, confirmed removal, commits, quotas and ZIP download |
-| `files/<file_id>/`, `versions/<version_id>/<action>/` | History, download, change inspection, approval, merge, restoration and permanent version deletion |
-| `clone/`, `copy/` | Issue a one-hour desktop token or create a private server copy |
-| `/api/repositories/<id>/`, `/api/repositories/<id>/versions/<version_id>/` | Authorized manifest, push and exact version bytes |
-
-**Desktop synchronization**
-
-Open **Clone and synchronize** on a repository, generate a desktop token, and copy the displayed API URL. In the Windows client select **Remote sync ? Clone** and choose an empty folder. Edit DOCX, XLSX or PPTX files in Office or WPS, then select **Status**, **Push** or **Pull**. Local clones consume no remote slot. **Clone to your account** copies all retained versions into a new private repository and enforces the destination quotas.
-
-The working copy keeps version metadata and last-synchronized identifiers in `.folio-remote.json`. The token stays in memory. Pushes send the expected version and the server rejects a stale base. A pushed removal retains historical versions. A pull preserves a local copy of a remotely removed file. Resolve concurrent edits by saving a separate copy of local work, downloading the current remote document, merging in an Office editor, and committing the result. Remote synchronization covers the three Office formats. The original offline semantic comparison workflow covers DOCX.
-
-API clients send `Authorization: Bearer <token>`. GET the repository manifest for version IDs, relative names, hashes, sizes, messages and timestamps. POST multipart fields `document`, `base`, optional `folder` and `message`; use base `0` for a new working file. To record a removal, POST `action=remove`, `name` and `base`. Each document transfer commits independently. Working copies can retry after a partial multi-file push.
-
 **Scheduled deletion**
+
+When the private archive backend is unavailable, pending file deletions remain in the database. The purge command retries them on each run and reports how many remain.
 
 Run `manage.py purge_expired_accounts` periodically under the deployment service account. Recovery closes exactly 30 days after the request. The next successful scheduled run removes the records and stored version bytes. Re-running the command is safe. This Windows Task Scheduler configuration runs it daily and starts missed runs when possible. Run it on the host that owns the server database.
 
@@ -145,30 +112,4 @@ $trigger = New-ScheduledTaskTrigger -Daily -At 2am
 $options = New-ScheduledTaskSettingsSet -StartWhenAvailable
 Register-ScheduledTask -TaskName 'Folio expired account deletion' -Action $action -Trigger $trigger -Settings $options
 ```
-
-**Verification**
-
-```powershell
-$env:FOLIO_TEST_DATABASE = Join-Path $env:TEMP ([guid]::NewGuid().ToString() + '.sqlite3')
-.\venv\Scripts\python.exe manage.py test
-.\venv\Scripts\python.exe manage.py check
-.\venv\Scripts\python.exe manage.py makemigrations --check --dry-run
-.\venv\Scripts\python.exe -m unittest tests.test_workflow
-.\venv\Scripts\python.exe -m unittest tests.test_desktop
-```
-
-Run the two original desktop suites in separate processes because their fixtures share an offline history store within one process. The web tests include a live HTTP desktop round trip, stale pushes, OTP and password recovery, timezone-based streaks, simultaneous uploads, storage release and repeatable account purging. Provider delivery requires deployment credentials. Office package validation and byte-preserving round trips are automated; rendering in each installed Office or WPS application requires application-level verification.
-
-The verified Windows build for this change is `dist/remote/FolioHistory/FolioHistory.exe`. Distribute its entire containing directory. On November 25, 2026, all 18 web and sync tests, 12 offline workflow tests and one desktop UI test passed. The packaged executable also passed its startup, reopen and external-edit smoke test. Both user migrations are applied locally and the migration consistency check passed.
-
-**Implementation inventory**
-
-- Updated project files: `doc_ver/settings.py`, `doc_ver/urls.py`, `.gitignore`, `README.md` and `folio/window.py`.
-- Updated existing app files: `user/models.py`, `user/views.py` and `user/tests.py`.
-- Added backend modules under `user/`: `accounts.py`, `activity.py`, `api.py`, `copies.py`, `forms.py`, `packages.py`, `pictures.py`, `repo_views.py`, `repositories.py`, `sms.py`, `upload_handlers.py`, `urls.py`, `validation.py`, `test_runner.py` and `test_sync.py`.
-- Added `user/management/__init__.py`, `user/management/commands/__init__.py`, `user/management/commands/purge_expired_accounts.py`, `user/migrations/0001_initial.py` and `user/migrations/0002_account_bio_account_timezone_account_updated_at_and_more.py`. Apply these to the web database. The original web database was empty.
-- Added desktop helpers `folio/office_names.py` and `folio/remote.py`. The build uses the existing package requirements.
-- Adapted `templates/dashboard/base.html`, `dashboard.html` and `settings.html`. Added `changes.html`, `clone.html`, `form.html`, `history.html`, `list.html`, `repository.html`, `reset_done.html`, `reset_email.txt`, `sent.html` and `usage.html` under that directory. The shared shell uses the existing local theme, sidebar, icons, vendor assets and JavaScript from `static/dashboard/`. Added `user/static/user/folio.css` and `forms.js`.
-- Removed unused legacy templates under `templates/dashboard/`: `account_settings.html`, `agent_create.html`, `agent_edit.html`, `agent_output_config.html`, `agents.html`, `analytics.html`, `api_endpoint_create.html`, `api_endpoint_list.html`, `api_kb_links.html`, `api_page.html`, `api_request_logs.html`, `api_source_create.html`, `api_source_edit.html`, `api_source_list.html`, `billing.html`, `call_dashboard.html`, `call_history.html`, `campaign.html`, `campaign_create.html`, `campaign_responses.html`, `chat.html`, `configure.html`, `crm_configuration.html`, `crm_modules.html`, `external_db_config.html`, `external_db_create.html`, `external_db_edit.html`, `index.html`, `kb_database_links.html`, `knowledge_base.html`, `login_base.html`, `monthly_bills.html`, `normaltest.html`, `notification_agents.html`, `phone_numbers.html`, `profile.html`, `purchase_credits.html`, `query_logs.html`, `query_template_create.html`, `query_template_edit.html`, `query_template_list.html`, `raja.html`, `room_test.html`, `team_members.html`, `templates.html`, `webhooks.html`.
-- No source files were renamed.
 

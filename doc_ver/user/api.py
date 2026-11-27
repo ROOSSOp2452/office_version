@@ -20,10 +20,12 @@ def sync(request, pk, version_id=None):
     scheme, _, value = request.headers.get("Authorization", "").partition(" ")
     key = DesktopToken.objects.select_related("account").filter(digest=token_digest(value), repository_id=pk,
         account__status=Account.State.ACTIVE, account__is_active=True, expires__gt=timezone.now()).first() if scheme == "Bearer" else None
-    if not key or not secrets.compare_digest(key.session_hash, key.account.get_session_auth_hash()):
+    from .desktop_auth import bearer
+    account = key.account if key and secrets.compare_digest(key.session_hash, key.account.get_session_auth_hash()) else bearer(request)
+    if not account:
         return JsonResponse({"error": "A valid repository access token is required."}, status=401)
     try:
-        repo = service.access(key.account, pk, "write" if request.method == "POST" else "read")
+        repo = service.access(account, pk, "write" if request.method == "POST" else "read")
         if request.method == "POST":
             if version_id:
                 return JsonResponse({"error": "Use the repository URL to push."}, status=405)
@@ -34,13 +36,13 @@ def sync(request, pk, version_id=None):
             if not base.isascii() or not base.isdigit() or len(base) > 19:
                 raise ValidationError("Supply a valid base version.")
             if request.POST.get("action") == "remove":
-                service.remove_working_file(key.account, pk, request.POST.get("name", ""), int(base))
+                service.remove_working_file(account, pk, request.POST.get("name", ""), int(base))
                 return JsonResponse({"removed": True})
             if not file:
                 raise ValidationError("Supply document and base version (0 for a new file).")
             folder = request.POST.get("folder", "")
             name = f"{folder}/{file.name}" if folder else file.name
-            version = service.commit(key.account, pk, name, file.read(settings.DOCUMENT_BYTES+1),
+            version = service.commit(account, pk, name, file.read(settings.DOCUMENT_BYTES+1),
                 request.POST.get("message", "Desktop push"), int(request.POST["base"]), "Pushed document changes")
             return JsonResponse({"version": version.pk, "hash": version.content_hash})
         versions = service.repo_versions(repo)

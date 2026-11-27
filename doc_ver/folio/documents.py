@@ -11,6 +11,8 @@ def extract(data):
     if data is None:
         return [], [], []
     with ZipFile(BytesIO(data)) as package:
+        if len(package.infolist())>4096 or sum(part.file_size for part in package.infolist())>64*1024**2:
+            raise ValueError("The Office package exceeds the expanded document limit.")
         bad = package.testzip()
         if bad:
             raise ValueError(f"Damaged DOCX part: {bad}")

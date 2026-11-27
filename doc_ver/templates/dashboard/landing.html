@@ -1,0 +1,5 @@
+{% extends "dashboard/base.html" %}{% block content %}
+<section><h2>Version control for Office documents</h2><p>Edit documents in Microsoft Office or WPS, review changes on your desktop, and commit the versions you want to keep. Share repositories and review document history with collaborators in your browser.</p>
+<a class="btn btn-primary" href="{% url 'desktop_download' %}">Download Desktop Application</a> <a class="btn btn-light" href="{% url 'dashboard' %}">Dashboard</a>
+<p>Version {{ version }} ? Windows 10 and 11 (64-bit)</p></section>
+<section><h2>Install Folio History</h2><ol><li>Download and run FolioHistorySetup.exe.</li><li>Confirm installation for your Windows account.</li><li>Open Folio History from the Start menu and choose your document folder.</li></ol></section>{% endblock %}

@@ -11,7 +11,8 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QHeaderView,
     QTableView, QVBoxLayout, QWidget)
 from .diff_table import DiffTable
 
-from . import service
+from .actions import DesktopActions
+from . import branches, service
 from .models import Commit, Repository
 from .monitor import observe
 
@@ -28,8 +29,9 @@ def button(label, slot):
 
 
 class Comparison(QWidget):
-    def __init__(self):
+    def __init__(self, staging=False):
         super().__init__()
+        self.staging = staging
         layout = QVBoxLayout(self)
         self.files = QListWidget()
         self.summary = QLabel("No changes")
@@ -57,6 +59,8 @@ class Comparison(QWidget):
         if rows == self.rows:
             return
         previous = self.files.currentRow()
+        excluded = {r["file_path"] for i, r in enumerate(self.rows)
+                    if self.staging and self.files.item(i).checkState() == Qt.CheckState.Unchecked}
         self.files.clear()
         self.rows = rows
         for row in rows:
@@ -64,6 +68,9 @@ class Comparison(QWidget):
             if row["previous_path"]:
                 name = f"{row['previous_path']} → {name}"
             self.files.addItem(f"{row['status']}   {name}")
+            if self.staging:
+                item = self.files.item(self.files.count()-1)
+                item.setCheckState(Qt.CheckState.Unchecked if row["file_path"] in excluded else Qt.CheckState.Checked)
         if rows:
             self.files.setCurrentRow(min(max(0, previous), len(rows)-1))
         else:
@@ -85,7 +92,7 @@ class Comparison(QWidget):
         dialog.exec()
 
 
-class Window(QMainWindow):
+class Window(DesktopActions, QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Folio History")
@@ -103,7 +110,10 @@ class Window(QMainWindow):
         self.repos = QComboBox()
         top.addWidget(self.repos, 1)
         top.addWidget(button("Create repository", self.create_repo))
-        top.addWidget(button("Remote sync", self.remote_sync))
+        top.addWidget(button("Remote sync", self.graph_sync))
+        top.addWidget(button("Account", self.account))
+        self.branch_button = button("Branches", self.branch_actions)
+        top.addWidget(self.branch_button)
         top.addWidget(button("Add folder…", self.add_repo))
         self.settings_btn = button("Settings…", self.settings)
         top.addWidget(self.settings_btn)
@@ -113,7 +123,7 @@ class Window(QMainWindow):
         title = QLabel("Track an existing document")
         title.setStyleSheet("font-size:22pt; font-weight:600;")
         welcome_layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignCenter)
-        welcome_layout.addWidget(QLabel("Choose the folder containing your DOCX. Then edit and save it in Word."),
+        welcome_layout.addWidget(QLabel("Choose a folder containing Word, Excel or PowerPoint documents. Edit them in Office or WPS."),
                                  alignment=Qt.AlignmentFlag.AlignCenter)
         self.choose_folder = button("Choose document folder…", self.add_repo)
         self.choose_folder.setStyleSheet("background:#1859a9; color:white; border-radius:4px; padding:9px 18px;")
@@ -123,13 +133,16 @@ class Window(QMainWindow):
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs)
         page, parts = panel()
-        self.working = Comparison()
+        self.working = Comparison(staging=True)
         parts.addWidget(self.working)
         bar = QHBoxLayout()
         self.message = QLineEdit()
         self.message.setPlaceholderText("Describe this commit")
         bar.addWidget(self.message, 1)
-        self.commit_btn = button("Commit all changes", self.commit)
+        self.description = QLineEdit()
+        self.description.setPlaceholderText("Optional description")
+        bar.addWidget(self.description, 1)
+        self.commit_btn = button("Commit selected", self.commit)
         bar.addWidget(self.commit_btn)
         parts.addLayout(bar)
         self.tabs.addTab(page, "Changes")
@@ -187,7 +200,9 @@ class Window(QMainWindow):
         self.commit_btn.setEnabled(False)
         self.tabs.setVisible(self.repo is not None)
         self.welcome.setVisible(self.repo is None)
+        self.branch_button.setEnabled(self.repo is not None)
         self.settings_btn.setEnabled(self.repo is not None)
+        self.description.clear()
         self.message.clear()
         self.historical.display([])
         if self.repo:
@@ -263,7 +278,7 @@ class Window(QMainWindow):
         from django.conf import settings
         key = f"scan/{self.repo.pk}"
         interval, ok = QInputDialog.getInt(self, "Repository settings",
-            f"Documents: {self.repo.root_path}\nHistory store: {settings.DATA}\n\nFull rescan interval (seconds)",
+            f"History storage: {service.storage_usage(self.repo)[1]:,} of {20*1024**2:,} bytes used\nDocuments: {self.repo.root_path}\nHistory store: {settings.DATA}\n\nFull rescan interval (seconds)",
             self.prefs.value(key,20,type=int), 5, 3600)
         if ok:
             self.prefs.setValue(key,interval)
@@ -273,14 +288,29 @@ class Window(QMainWindow):
         from PySide6.QtWidgets import QInputDialog
         parent = QFileDialog.getExistingDirectory(self,"Choose parent folder")
         if parent:
+            if Repository.objects.count() >= 10:
+                QMessageBox.warning(self,"Repository limit","You can create up to 10 repositories.")
+                return
             name, ok = QInputDialog.getText(self,"Create repository","New folder name")
             if ok and name.strip():
                 folder = Path(parent) / name.strip()
                 try:
                     if folder.parent != Path(parent) or folder.resolve().parent != Path(parent).resolve():
                         raise ValueError("Enter a single folder name.")
+                    description, ok = QInputDialog.getText(self,"Create repository","Description (optional)")
+                    if not ok:
+                        return
+                    visibility, ok = QInputDialog.getItem(self,"Create repository","Visibility when published",["Private","Public"],0,False)
+                    if not ok:
+                        return
                     folder.mkdir()
-                    self.open_folder(str(folder))
+                    def create():
+                        repo = service.initialize(folder)
+                        repo.desktop_description = description
+                        repo.publish_public = visibility=="Public"
+                        repo.save(update_fields=["desktop_description","publish_public"])
+                        return repo
+                    self.run_job(create,lambda r:self.reload_repos(r.pk),"Creating repository...")
                 except (OSError,ValueError) as error:
                     QMessageBox.warning(self,"Create repository",str(error))
 
@@ -289,20 +319,26 @@ class Window(QMainWindow):
 
     def commit(self):
         repo, msg, expected = self.repo, self.message.text(), service.signature(self.rows)
+        selected = {r["file_path"] for i, r in enumerate(self.rows)
+                    if self.working.files.item(i).checkState() == Qt.CheckState.Checked}
+        description = self.description.text()
         def finished(_):
+            self.description.clear()
             self.message.clear()
             self.history()
             self.next_scan = 0
         if repo:
-            self.run_job(lambda: service.record(repo,msg,expected),finished,"Creating commit…")
+            self.run_job(lambda: service.record(repo,msg,expected,selected=selected,description=description),finished,"Creating commit…")
 
     def history(self):
-        commits = list(self.repo.commit_set.order_by("-id"))
+        commits = branches.history(service.current_branch(self.repo).head)
+        self.branch_button.setText("Branch: " + self.repo.active_branch)
         for box in (self.left,self.right):
             box.blockSignals(True)
             box.clear()
             for c in commits:
                 box.addItem(f"#{c.pk}  {c.commit_message}  ·  {c.created_at.astimezone():%Y-%m-%d %H:%M}",c.pk)
+                box.setItemData(box.count()-1,c.description,Qt.ItemDataRole.ToolTipRole)
             box.blockSignals(False)
         self.left.setCurrentIndex(min(1,len(commits)-1))
         self.fill_versions()

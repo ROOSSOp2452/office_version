@@ -2,6 +2,11 @@ from django.db import models
 
 
 class Repository(models.Model):
+    desktop_description = models.TextField(blank=True)
+    publish_public = models.BooleanField(default=False)
+    remote_url = models.URLField(blank=True)
+    remote_refs = models.JSONField(default=dict)
+    active_branch = models.CharField(max_length=100, default="main")
     root_path = models.TextField(unique=True)
     name = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)
@@ -30,6 +35,9 @@ class Snapshot(models.Model):
 class Commit(models.Model):
     repository = models.ForeignKey(Repository, on_delete=models.PROTECT)
     commit_message = models.TextField()
+    wire_key = models.CharField(max_length=64, blank=True, db_index=True)
+    merge_parent = models.ForeignKey("self", null=True, related_name="+", on_delete=models.PROTECT)
+    description = models.TextField(blank=True)
     parent_commit = models.ForeignKey("self", null=True, on_delete=models.PROTECT)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -53,3 +61,12 @@ class DocumentChange(models.Model):
     element_location = models.TextField()
     old_content = models.TextField()
     new_content = models.TextField()
+
+
+class Branch(models.Model):
+    repository = models.ForeignKey(Repository, on_delete=models.CASCADE)
+    name = models.CharField(max_length=100)
+    head = models.ForeignKey(Commit, null=True, on_delete=models.PROTECT)
+
+    class Meta:
+        unique_together = [("repository", "name")]

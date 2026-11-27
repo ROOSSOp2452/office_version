@@ -6,8 +6,11 @@ from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
 
+from .office_names import OFFICE_SUFFIXES
+
+
 def supported(path):
-    return path.suffix.lower() == ".docx" and not path.name.startswith(("~", "."))
+    return path.suffix.lower() in OFFICE_SUFFIXES and not path.name.startswith(("~", "."))
 
 
 def inventory(root):
@@ -16,7 +19,7 @@ def inventory(root):
     found = {}
     for directory, folders, files in os.walk(root, onerror=fail):
         parent = Path(directory)
-        folders[:] = [f for f in folders if not (parent/f).is_symlink() and not (parent/f).is_junction()]
+        folders[:] = [f for f in folders if f.casefold() not in {".git", ".folio", ".svn"} and not (parent/f).is_symlink() and not (parent/f).is_junction()]
         for name in files:
             path = parent / name
             if supported(path) and not path.is_symlink():

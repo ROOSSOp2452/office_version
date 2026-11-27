@@ -15,7 +15,20 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Folio History")
     lock = QLockFile(str(settings.DATA / "app.lock"))
+    from PySide6.QtNetwork import QLocalServer, QLocalSocket
+    from hashlib import sha256
+    endpoint = "folio-" + sha256(str(settings.DATA).encode()).hexdigest()[:24]
+    uri = sys.argv[1] if len(sys.argv)==2 and sys.argv[1].startswith("foliohistory://clone?") else None
     if not lock.tryLock(0):
+        if uri:
+            socket = QLocalSocket()
+            socket.connectToServer(endpoint)
+            if socket.waitForConnected(2000):
+                socket.write(uri.encode())
+                socket.flush()
+                socket.waitForBytesWritten(1500)
+                socket.disconnectFromServer()
+                return 0
         QMessageBox.information(None, "Folio History", "Another instance is using this history store.")
         return 1
     logging.basicConfig(filename=settings.DATA / "folio.log", level=logging.INFO)
@@ -23,7 +36,26 @@ def main():
         executor = MigrationExecutor(connection)
         executor.migrate(executor.loader.graph.leaf_nodes())
         window = Window()
+        server = QLocalServer(app)
+        server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
+        def received():
+            socket = server.nextPendingConnection()
+            def read_uri():
+                text = bytes(socket.readAll()).decode(errors="replace")
+                if text.startswith("foliohistory://clone?") and len(text)<4096:
+                    window.showNormal()
+                    window.activateWindow()
+                    window.open_uri(text)
+            socket.readyRead.connect(read_uri)
+            socket.disconnected.connect(socket.deleteLater)
+            if socket.bytesAvailable():
+                read_uri()
+        server.newConnection.connect(received)
+        server.listen(endpoint)
         window.show()
+        if len(sys.argv) == 2 and sys.argv[1].startswith("foliohistory://"):
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(0,lambda:window.open_uri(sys.argv[1]))
         if "--smoke-test" in sys.argv:
             from PySide6.QtCore import QTimer
             QTimer.singleShot(600, window.close)

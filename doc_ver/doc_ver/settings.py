@@ -183,3 +183,14 @@ LOGGING = {
     "handlers": {"audit": {"class": "logging.StreamHandler", "formatter": "audit"}},
     "loggers": {"django.security.folio": {"handlers": ["audit"], "level": "INFO", "propagate": False}},
 }
+
+# Graph archives may use any private storage alias in STORAGES.
+GRAPH_STORAGE_ALIAS = os.getenv("FOLIO_GRAPH_STORAGE_ALIAS", "")
+if os.getenv("FOLIO_GRAPH_STORAGE_DIR"):
+    GRAPH_STORAGE_ALIAS = "folio_graph"
+    STORAGES = {
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+        GRAPH_STORAGE_ALIAS: {"BACKEND": "django.core.files.storage.FileSystemStorage",
+                              "OPTIONS": {"location": os.environ["FOLIO_GRAPH_STORAGE_DIR"]}},
+    }

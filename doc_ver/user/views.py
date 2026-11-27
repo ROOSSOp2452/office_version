@@ -5,7 +5,6 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import PasswordChangeView, PasswordResetConfirmView
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Sum
 from django.http import Http404, HttpResponse
 from django.shortcuts import redirect, render
 from django.utils import timezone
@@ -66,6 +65,10 @@ def sign_in(request):
                         accounts.audit.info("Account %s reactivated", locked.pk)
                     login(request, locked, backend=account.backend)
                     request.session.set_expiry(settings.SESSION_COOKIE_AGE if request.POST.get("remember") else 0)
+                    target = request.GET.get("next", "")
+                    from django.utils.http import url_has_allowed_host_and_scheme
+                    if locked.status == Account.State.ACTIVE and target.startswith("/") and url_has_allowed_host_and_scheme(target, allowed_hosts={request.get_host()}):
+                        return redirect(target)
                     return redirect("recovery" if locked.status == Account.State.PENDING else "dashboard")
         form.add_error(None, "Unable to sign in. Check your credentials or try again later.")
     return render(request, "dashboard/account_form.html", {"form": form, "title": "Sign in"})
@@ -74,13 +77,14 @@ def sign_in(request):
 @login_required
 def overview(request, section="Dashboard"):
     count = request.user.repositories.count()
-    storage = repositories.usage(repositories.bytes_used(repositories.owner_versions(request.user)), settings.ACCOUNT_BYTES)
-    versions = repositories.owner_versions(request.user)
-    counts = versions.aggregate(documents=Count("file_id", distinct=True), versions=Count("pk"))
+    repo_storage = repositories.storage_by_repository(request.user)
+    storage = repositories.usage(sum(repo.used for repo in repo_storage), settings.ACCOUNT_BYTES)
+    counts = {"documents": sum(repo.documents for repo in repo_storage),
+              "versions": sum(repo.versions for repo in repo_storage)}
     visits = repositories.visible(request.user).filter(repositoryvisit__account=request.user).order_by("-repositoryvisit__accessed")[:6]
     return render(request, "dashboard/dashboard.html", {**counts, "visits": visits, "updated": request.user.repositories.order_by("-updated")[:6],
-                  "repo_storage": request.user.repositories.annotate(used=Sum("trackedfile__snapshot__version__size", default=0)),
-                  "commits": counts["versions"], "title": section, "activity": summary(request.user),
+                  "repo_storage": repo_storage,
+                  "commits": sum(repo.commits for repo in repo_storage), "title": section, "activity": summary(request.user),
                   "count": count, "remaining": max(0, settings.REPOSITORY_LIMIT-count), "storage": storage})
 
 
@@ -98,6 +102,12 @@ def settings_page(request):
                     profile.save(commit=False).save(update_fields=["username", "bio", "timezone"])
                     messages.success(request, "Profile updated.")
                     return redirect("settings")
+            elif action == "revoke_desktop":
+                from .models import DesktopSession, DesktopToken
+                with transaction.atomic():
+                    DesktopSession.objects.filter(account=request.user).delete()
+                    DesktopToken.objects.filter(account=request.user).delete()
+                messages.success(request, "Desktop sessions revoked.")
             elif action == "contact":
                 form = forms.ContactForm(request.POST)
                 if form.is_valid():

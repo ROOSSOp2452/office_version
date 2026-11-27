@@ -2,15 +2,24 @@ from django.contrib.auth import views as auth
 from django.urls import path, reverse_lazy
 from . import copies, api, repo_views as repos, views
 
+from . import desktop_auth, releases, graph, reviews
 urlpatterns = [
+    path("repositories/<int:pk>/branches/", reviews.review, name="branch_review"),
+    path("repositories/<int:pk>/preview/<str:key>/", reviews.preview, name="graph_preview"),
+    path("api/desktop/repositories/", graph.endpoint),
+    path("api/repositories/<int:pk>/graph/", graph.endpoint, name="graph"),
+    path("welcome/", releases.landing, name="landing"),
+    path("download/windows/", releases.download, name="desktop_download"),
+    path("desktop/authorize/", desktop_auth.authorize, name="desktop_authorize"),
+    path("api/desktop/token/", desktop_auth.token, name="desktop_token"),
     path("", views.overview, name="dashboard"),
     path("register/", views.register, name="register"),
     path("login/", views.sign_in, name="login"),
     path("logout/", auth.LogoutView.as_view(), name="logout"),
-    path("password/forgot/", auth.PasswordResetView.as_view(template_name="dashboard/form.html",
+    path("password/forgot/", auth.PasswordResetView.as_view(template_name="dashboard/reset_form.html",
          email_template_name="dashboard/reset_email.txt"), name="password_reset"),
     path("password/sent/", auth.PasswordResetDoneView.as_view(template_name="dashboard/sent.html"), name="password_reset_done"),
-    path("password/reset/<uidb64>/<token>/", views.ResetPassword.as_view(template_name="dashboard/form.html"),
+    path("password/reset/<uidb64>/<token>/", views.ResetPassword.as_view(template_name="dashboard/reset_form.html"),
          name="password_reset_confirm"),
     path("password/reset/done/", auth.PasswordResetCompleteView.as_view(template_name="dashboard/reset_done.html"),
          name="password_reset_complete"),

@@ -43,14 +43,14 @@ def record(account, repo, action):
 
 
 @transaction.atomic
-def save_repository(account, fields, pk=None):
+def save_repository(account, fields, pk=None, root_path=None):
     Account.objects.select_for_update().get(pk=account.pk, status=Account.State.ACTIVE)
     if pk:
         repo = access(account, pk, "owner")
     else:
         if account.repositories.count() >= settings.REPOSITORY_LIMIT:
             raise ValidationError("Repository limit reached.")
-        repo = ManagedRepository(owner=account, root_path="remote/" + uuid.uuid4().hex)
+        repo = ManagedRepository(owner=account, root_path=root_path or "remote/" + uuid.uuid4().hex)
     repo.name_key = fields["name"].casefold()
     if account.repositories.filter(name_key=repo.name_key).exclude(pk=pk).exists():
         raise ValidationError("You already have a repository with this name.")
@@ -79,12 +79,44 @@ def owner_versions(owner):
     return Version.objects.filter(file__repository__managedrepository__owner=owner)
 
 
+def storage_by_repository(owner):
+    from .graph import branch_versions
+
+    repos = list(owner.repositories.select_related("repositorygraph").annotate(
+        used=Sum("trackedfile__snapshot__version__size", default=0),
+        documents=Count("trackedfile", distinct=True), versions=Count("trackedfile__snapshot__version")))
+    for repo in repos:
+        graph = getattr(repo, "repositorygraph", None)
+        if graph:
+            revisions = branch_versions(repo, graph.nodes)
+            repo.used += sum(sum(group.values()) for group in revisions.values())
+            repo.versions += sum(len(group) for group in revisions.values())
+            if revisions:
+                repo.documents += len(revisions.keys() - set(repo.trackedfile_set.values_list("file_path", flat=True)))
+        repo.commits = len(graph.nodes) if graph else repo.versions
+    return repos
+
+
+def owner_bytes(owner, current=None, current_extra=None):
+    from .graph import extra_usage
+    from .models import RepositoryGraph
+
+    graphs = RepositoryGraph.objects.filter(repository__owner=owner)
+    total = bytes_used(owner_versions(owner))
+    if current is not None:
+        graphs = graphs.exclude(repository=current)
+        total += sum(current_extra.values())
+    for repo_id, nodes in graphs.values_list("repository_id", "nodes"):
+        total += sum(extra_usage(repo_id, nodes).values())
+    return total
+
+
 class Conflict(ValidationError):
     pass
 
 
 @transaction.atomic
-def commit(account, pk, name, data, message, base=None, action=None):
+def commit(account, pk, name, data, message, base=None, action=None, update_graph=True):
     repo = lock_owner(access(account, pk, "write"))
     access(account, pk, "write")
     if not Account.objects.filter(pk=account.pk, status=Account.State.ACTIVE, is_active=True).exists():
@@ -100,10 +132,13 @@ def commit(account, pk, name, data, message, base=None, action=None):
     size, digest = len(data), sha256(data).hexdigest()
     if head and file.status != "Deleted" and head.content_hash == digest:
         return head
+    from .graph import extra_usage
+    # This revision will become a stored Version even when it already exists on another branch.
+    extra = extra_usage(repo, represented=[(name.casefold(), digest)])
     for used, limit, label in (
-        (bytes_used(history), settings.DOCUMENT_BYTES, "Document"),
-        (bytes_used(repo_versions(repo)), settings.REPOSITORY_BYTES, "Repository"),
-        (bytes_used(owner_versions(repo.owner)), settings.ACCOUNT_BYTES, "Account"),
+        (bytes_used(history) + extra.get(name.casefold(), 0), settings.DOCUMENT_BYTES, "Document"),
+        (bytes_used(repo_versions(repo)) + sum(extra.values()), settings.REPOSITORY_BYTES, "Repository"),
+        (owner_bytes(repo.owner, repo, extra), settings.ACCOUNT_BYTES, "Account"),
     ):
         if used + size > limit:
             raise ValidationError(f"{label} storage limit exceeded.")
@@ -116,11 +151,14 @@ def commit(account, pk, name, data, message, base=None, action=None):
                                      size=size, author=account, message=message or "Document update")
     repo.save(update_fields=["updated"])
     record(account, repo, action or ("Committed new version" if head else "Uploaded document"))
+    if update_graph:
+        from .graph import web_change
+        web_change(repo,version.message,version.created_at,version)
     return version
 
 
 @transaction.atomic
-def remove_working_file(account, pk, name, base):
+def remove_working_file(account, pk, name, base, update_graph=True):
     repo = lock_owner(access(account, pk, "write"))
     file = TrackedFile.objects.filter(repository=repo, file_path=name.casefold()).first()
     if not file or file.status == "Deleted":
@@ -131,6 +169,9 @@ def remove_working_file(account, pk, name, base):
     file.save(update_fields=["status", "current_hash"])
     repo.save(update_fields=["updated"])
     record(account, repo, "Committed document removal")
+    if update_graph:
+        from .graph import web_change
+        web_change(repo, "Remove " + name, repo.updated)
 
 
 @transaction.atomic

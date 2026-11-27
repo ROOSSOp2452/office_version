@@ -84,16 +84,26 @@ def detail(request, pk, storage_only=False):
     if request.user.is_authenticated:
         RepositoryVisit.objects.update_or_create(account=request.user, repository=repo)
     rows = list(service.document_rows(repo))
+    from .graph import branch_versions
+    revisions = branch_versions(repo)
+    extra = {path: sum(group.values()) for path, group in revisions.items()}
     for file in rows:
-        file.usage = service.usage(file.size, settings.DOCUMENT_BYTES)
+        file.versions += len(revisions.get(file.file_path, {}))
+        file.usage = service.usage(file.size + extra.get(file.file_path,0), settings.DOCUMENT_BYTES)
+    tracked = {file.file_path for file in rows}
+    branch_storage = [(path, service.usage(size, settings.DOCUMENT_BYTES))
+                      for path, size in sorted(extra.items()) if path not in tracked]
     folder = request.GET.get("folder", "").strip("/")
     prefix = folder + "/" if folder else ""
     contents = [row for row in rows if row.file_name.startswith(prefix)]
     folders = sorted({row.file_name[len(prefix):].split("/")[0] for row in contents if "/" in row.file_name[len(prefix):]})
     files = [row for row in contents if "/" not in row.file_name[len(prefix):]]
     return render(request, "dashboard/repository.html", {"title": "Storage" if storage_only else repo.name, "repo": repo,
+        "contributors":service.repo_versions(repo).exclude(author=None).exclude(author_id=repo.owner_id).values_list("author__username",flat=True).distinct(),
         "rows": rows, "files": rows if storage_only else files, "folder": folder, "prefix": prefix, "folders": folders, "events": repo.activity_set.order_by("-created")[:25], "commits": service.repo_versions(repo).defer("data").select_related("file", "author").order_by("-pk")[:50], "versions": sum(f.versions for f in rows), "storage_only": storage_only,
-        "storage": service.usage(sum(f.size for f in rows), settings.REPOSITORY_BYTES),
+        "branch_storage": branch_storage, "document_count": len(rows) + len(branch_storage),
+        "version_count": sum(f.versions for f in rows) + sum(len(revisions[path]) for path, _ in branch_storage),
+        "storage": service.usage(sum(f.size for f in rows)+sum(extra.values()), settings.REPOSITORY_BYTES),
         "can_write": service.can_write(request.user, repo)})
 
 
@@ -146,10 +156,13 @@ def version_action(request, pk, version_id, action):
         from django.http import HttpResponseNotAllowed
         return HttpResponseNotAllowed(["POST"])
     with transaction.atomic():
-        repo = service.lock_owner(repo)
+        repo = service.lock_owner(service.access(request.user, pk, "owner" if action == "delete" else "write"))
         version = get_object_or_404(service.repo_versions(repo), pk=version_id)
         if action == "delete":
+            from .graph import purge_version
+            name, digest = version.file.file_name, version.content_hash
             version.delete()
+            purge_version(repo,name,digest)
             latest = Version.objects.filter(file_id=file_id).order_by("-pk").first()
             repo.save(update_fields=["updated"])
             if not latest:

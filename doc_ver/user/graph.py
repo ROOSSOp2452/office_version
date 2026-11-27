@@ -1,0 +1,326 @@
+import base64
+from collections import defaultdict
+from datetime import datetime
+from hashlib import sha256
+import json
+from pathlib import PureWindowsPath
+import re
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.http import JsonResponse
+from django.utils import timezone
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_http_methods
+
+from folio.graph_format import identity, node, reachable
+from folio.office_names import safe_document_name, safe_folder
+from . import object_store
+from . import repositories as service
+from .desktop_auth import bearer
+from .forms import RepositoryForm
+from .models import GraphObject, RepositoryGraph
+from .packages import validate_package
+
+
+def add_node(graph, message, files, date):
+    parent = graph.refs.get("main")
+    value = node(message, "", date.isoformat(), [parent] if parent else [], files.copy())
+    key = identity(value)
+    graph.nodes[key] = value
+    graph.refs["main"] = key
+
+
+def remember(repo, version):
+    object_store.persist(repo, version.content_hash, version.data)
+
+
+def reconcile(repo):
+    graph, created = RepositoryGraph.objects.get_or_create(repository=repo)
+    files = {}
+    if created:
+        graph.refs["main"] = None
+        for version in service.repo_versions(repo).select_related("file").order_by("pk"):
+            remember(repo, version)
+            files[version.file.file_name] = version.content_hash
+            add_node(graph, version.message, files, version.created_at)
+    head = graph.refs.get("main")
+    working = dict(
+        repo.trackedfile_set.exclude(status="Deleted").values_list("file_name", "current_hash")
+    )
+    if working != (graph.nodes[head]["files"] if head else {}):
+        for name, digest in working.items():
+            version = (
+                service.repo_versions(repo).filter(content_hash=digest, file__file_name=name).last()
+            )
+            remember(repo, version)
+        add_node(graph, "Update from web repository", working, timezone.now())
+    if created or graph.refs.get("main") != head:
+        graph.save()
+    return graph
+
+
+def branch_versions(repo, nodes=None, represented=()):
+    if nodes is None:
+        nodes = (
+            RepositoryGraph.objects.filter(repository=repo).values_list("nodes", flat=True).first() or {}
+        )
+    if not nodes:
+        return {}
+    pairs = {
+        (name.casefold(), digest) for value in nodes.values() for name, digest in value["files"].items()
+    }
+    known = {
+        (name.casefold(), digest)
+        for name, digest in service.repo_versions(repo).values_list("file__file_name", "content_hash")
+    }
+    known.update(represented)
+    sizes = dict(GraphObject.objects.filter(repository=repo).values_list("digest", "size"))
+    versions = defaultdict(dict)
+    for path, digest in pairs - known:
+        versions[path][digest] = sizes[digest]
+    return versions
+
+
+def extra_usage(repo, nodes=None, represented=()):
+    return {path: sum(versions.values()) for path, versions in
+            branch_versions(repo, nodes, represented).items()}
+
+
+def web_change(repo, message, date, version=None):
+    graph = RepositoryGraph.objects.filter(repository=repo).first()
+    if graph is None:
+        return
+    if version:
+        remember(repo, version)
+    files = dict(repo.trackedfile_set.exclude(status="Deleted").values_list("file_name", "current_hash"))
+    add_node(graph, message, files, date)
+    graph.save(update_fields=["nodes", "refs"])
+
+
+def purge_version(repo, path, digest):
+    graph = RepositoryGraph.objects.filter(repository=repo).first()
+    if (
+        not graph
+        or service.repo_versions(repo)
+        .filter(file__file_path=path.casefold(), content_hash=digest)
+        .exists()
+    ):
+        return
+    nodes, keys = {}, {}
+    for key, original in graph.nodes.items():
+        value = original.copy()
+        value["parents"] = [keys[parent] for parent in original["parents"]]
+        files = original["files"].copy()
+        for name in list(files):
+            if name.casefold() == path.casefold() and files[name] == digest:
+                parent = nodes[value["parents"][0]]["files"] if value["parents"] else {}
+                if name in parent:
+                    files[name] = parent[name]
+                else:
+                    del files[name]
+        value["files"] = files
+        updated = identity(value)
+        keys[key] = updated
+        nodes[updated] = value
+    graph.nodes = nodes
+    graph.refs = {name: keys.get(key) for name, key in graph.refs.items()}
+    graph.save(update_fields=["nodes", "refs"])
+    if not any(digest in n["files"].values() for n in nodes.values()):
+        GraphObject.objects.filter(repository=repo, digest=digest).delete()
+
+
+def validate_node(key, value, known, objects):
+    if not isinstance(value, dict) or set(value) != {
+        "message",
+        "description",
+        "date",
+        "parents",
+        "files",
+    }:
+        raise ValueError("Invalid commit fields.")
+    if (
+        not all(isinstance(value[k], str) for k in ("date", "message", "description"))
+        or not value["message"].strip()
+    ):
+        raise ValueError("Invalid commit message or date.")
+    if (
+        not datetime.fromisoformat(value["date"]).tzinfo
+        or len(value["message"]) > 240
+        or len(value["description"]) > 8192
+    ):
+        raise ValueError("Commit metadata exceeds permitted limits.")
+    parents, files = value["parents"], value["files"]
+    if not isinstance(parents, list) or len(parents) > 2 or any(p not in known for p in parents):
+        raise ValueError("Missing commit parent.")
+    if (
+        not isinstance(files, dict)
+        or len(set(p.casefold() for p in files)) != len(files)
+        or identity(value) != key
+    ):
+        raise ValueError("Invalid commit manifest.")
+    for path, digest in files.items():
+        folder, _, leaf = path.rpartition("/")
+        if (
+            path.startswith("/")
+            or not safe_folder(folder)
+            or not safe_document_name(leaf)
+            or digest not in objects
+        ):
+            raise ValueError("Invalid document in commit.")
+
+
+def push(account, repo, graph, body):
+    refs, nodes = graph.refs, graph.nodes
+    if not isinstance(body.get("nodes"),dict) or not isinstance(body.get("objects"),dict):
+        raise ValueError("Supply commit and document mappings.")
+    name, head = body["branch"], body["head"]
+    if (
+        not isinstance(name, str)
+        or not re.fullmatch(r"[\w][\w./-]{0,99}", name)
+        or ".." in name
+        or name.endswith("/")
+    ):
+        raise ValueError("Invalid branch name.")
+    if refs.get(name) != body["base"]:
+        raise service.Conflict("Remote branch changed. Fetch and merge before pushing.")
+    if len(refs) >= 256 and name not in refs:
+        raise ValueError("Too many branches.")
+    objects = dict(GraphObject.objects.filter(repository=repo).values_list("digest", "size"))
+    uploaded = {}
+    for digest, encoded in body["objects"].items():
+        data = base64.b64decode(encoded, validate=True)
+        if sha256(data).hexdigest() != digest or len(data) > settings.DOCUMENT_BYTES:
+            raise ValueError("Invalid document hash or size.")
+        objects[digest] = len(data)
+        uploaded[digest] = data
+    validated = set()
+    new_nodes = body["nodes"]
+    for key, value in new_nodes.items():
+        validate_node(key, value, nodes, objects)
+        for path, digest in value["files"].items():
+            kind = (PureWindowsPath(path).suffix.lower(), digest)
+            if kind not in validated:
+                data = uploaded.get(digest)
+                if data is None:
+                    data = object_store.read(GraphObject.objects.get(repository=repo, digest=digest))
+                validate_package(path, data)
+                validated.add(kind)
+        nodes[key] = value
+    if head not in nodes:
+        raise ValueError("Unknown branch head.")
+    ancestry = reachable(nodes, head)
+    if (
+        set(new_nodes) - ancestry
+        or (refs.get(name) and refs[name] not in ancestry)
+        or uploaded.keys() - {k for _, k in validated}
+    ):
+        raise ValueError("Push must extend the remote branch with reachable commits and documents.")
+    if len(json.dumps(nodes)) > 4 * 1024**2:
+        raise ValueError("Repository history metadata exceeds 4 MiB.")
+    if refs.get(name) == head:
+        return
+    for digest, data in uploaded.items():
+        object_store.persist(repo, digest, data)
+    existing = service.repo_versions(repo)
+    if name == "main":
+        before = nodes[refs[name]]["files"] if refs.get(name) else {}
+        after = nodes[head]["files"]
+        for path in before.keys() - after.keys():
+            previous = existing.filter(file__file_path=path.casefold()).last()
+            service.remove_working_file(account, repo.pk, path, previous.pk, update_graph=False)
+        for path, digest in after.items():
+            if digest != before.get(path):
+                data = object_store.read(GraphObject.objects.get(repository=repo, digest=digest))
+                service.commit(
+                    account, repo.pk, path, bytes(data), nodes[head]["message"], update_graph=False
+                )
+    usage = extra_usage(repo, nodes)
+    if service.bytes_used(existing) + sum(usage.values()) > settings.REPOSITORY_BYTES:
+        raise ValidationError("Repository storage limit exceeded.")
+    if service.owner_bytes(repo.owner, repo, usage) > settings.ACCOUNT_BYTES:
+        raise ValidationError("Account storage limit exceeded.")
+    if any(
+        service.bytes_used(existing.filter(file__file_path=p)) + size > settings.DOCUMENT_BYTES
+        for p, size in usage.items()
+    ):
+        raise ValidationError("Document storage limit exceeded.")
+    refs[name] = head
+    graph.save()
+    repo.save(update_fields=["updated"])
+    service.record(account, repo, "Merged document changes" if len(nodes[head]["parents"]) == 2 else "Pushed branch")
+
+
+@csrf_exempt
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def endpoint(request, pk=None):
+    account = bearer(request)
+    if not account:
+        return JsonResponse({"error": "Sign in to Folio Desktop."}, status=401)
+    try:
+        if pk is None:
+            if request.method != "POST":
+                return JsonResponse(
+                    {"repositories": list(service.visible(account).values("pk", "name", "public"))}
+                )
+            form = RepositoryForm(request.POST)
+            if not form.is_valid():
+                raise ValueError(form.errors.as_text())
+            root = None
+            if request.POST.get("publish_key"):
+                from uuid import UUID
+
+                root = f"remote/{account.pk}/{UUID(request.POST['publish_key']).hex}"
+                previous = account.repositories.filter(root_path=root).first()
+                if previous:
+                    return JsonResponse({"repository": previous.pk})
+            repo = service.save_repository(account, form.cleaned_data, root_path=root)
+            return JsonResponse({"repository": repo.pk}, status=201)
+        repo = service.lock_owner(
+            service.access(account, pk, "write" if request.method == "POST" else "read")
+        )
+        graph = reconcile(repo)
+        if request.method == "POST":
+            limit = 34 * 1024**2
+            raw = request.read(limit + 1)
+            if len(raw) > limit:
+                raise ValueError("Transfer exceeds the repository limit.")
+            payload = json.loads(raw)
+            if not isinstance(payload,dict):
+                raise ValueError("Supply a JSON object.")
+            if payload.get("operation") in ("rename", "delete"):
+                source = payload["branch"]
+                if source == "main" or source not in graph.refs or graph.refs[source] != payload["base"]:
+                    raise service.Conflict(
+                        "The default branch is protected or the branch head has changed."
+                    )
+                if payload["operation"] == "rename":
+                    target = payload["target"]
+                    if (
+                        target in graph.refs
+                        or not re.fullmatch(r"[\w][\w./-]{0,99}", target)
+                        or ".." in target
+                        or target.endswith("/")
+                    ):
+                        raise ValueError("Invalid or existing target branch.")
+                    graph.refs[target] = graph.refs[source]
+                del graph.refs[source]
+                graph.save(update_fields=["refs"])
+                service.record(account, repo, "Updated remote branches")
+            else:
+                push(account, repo, graph, payload)
+        digest = request.GET.get("object")
+        if digest:
+            from django.shortcuts import get_object_or_404
+            from django.http import HttpResponse
+
+            obj = get_object_or_404(GraphObject, repository=repo, digest=digest)
+            return HttpResponse(object_store.read(obj), content_type="application/octet-stream")
+        return JsonResponse({"refs": graph.refs, "nodes": graph.nodes})
+    except (ValueError, KeyError, TypeError, ValidationError) as error:
+        transaction.set_rollback(True)
+        return JsonResponse(
+            {"error": str(error)}, status=409 if isinstance(error, service.Conflict) else 400
+        )

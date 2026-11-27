@@ -1,0 +1,15 @@
+{% extends 'dashboard/account_base.html' %}
+{% load static %}
+{% block card %}
+    {% if validlink == False %}
+        <p>This reset link has expired or has already been used.</p>
+        <a href="{% url 'password_reset' %}">Request a new link</a>
+    {% else %}
+        <form method="post">
+            {% csrf_token %}
+            {% include "dashboard/account_fields.html" %}
+            <button type="submit">{% if validlink %}Save new password{% else %}Send reset link{% endif %}</button>
+        </form>
+    {% endif %}
+{% endblock %}
+{% block scripts %}{% if validlink %}<script src="{% static 'user/forms.js' %}"></script>{% endif %}{% endblock %}

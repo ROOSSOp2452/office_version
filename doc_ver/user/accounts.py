@@ -16,7 +16,7 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 from django.utils.module_loading import import_string
 
-from .models import Account, DeletionRequest, DesktopToken, LoginWindow, Verification
+from .models import Account, DeletionRequest, DesktopSession, DesktopToken, LoginWindow, Verification
 from .validation import mobile_number
 
 audit = logging.getLogger("django.security.folio")
@@ -92,6 +92,7 @@ def revoke(account):
     account.session_epoch = uuid.uuid4()
     account.save(update_fields=["session_epoch"])
     DesktopToken.objects.filter(account=account).delete()
+    DesktopSession.objects.filter(account=account).delete()
     Verification.objects.filter(account=account).delete()
     for session in Session.objects.iterator():
         if session.get_decoded().get("_auth_user_id") == str(account.pk):

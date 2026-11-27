@@ -12,9 +12,11 @@ from django.shortcuts import redirect
 from django.views.decorators.http import require_POST
 
 from folio.models import TrackedFile
+from . import object_store
 from . import repositories as service
 from .forms import RepositoryForm
-from .models import Account, Version
+from .graph import extra_usage
+from .models import Account, GraphObject, RepositoryGraph, Version
 
 
 @login_required
@@ -35,9 +37,14 @@ def copy_repository(account, pk, name):
     Account.objects.select_for_update().get(pk=account.pk, status=Account.State.ACTIVE)
     source = service.access(account, pk)
     versions = service.repo_versions(source)
-    size = service.bytes_used(versions)
-    if (size > settings.REPOSITORY_BYTES or size + service.bytes_used(service.owner_versions(account)) > settings.ACCOUNT_BYTES
-            or versions.values("file_id").annotate(used=Sum("size")).filter(used__gt=settings.DOCUMENT_BYTES).exists()):
+    graph = getattr(source, "repositorygraph", None)
+    document_sizes = dict(versions.values("file__file_path").annotate(used=Sum("size")).values_list("file__file_path", "used"))
+    if graph:
+        for path, extra in extra_usage(source, graph.nodes).items():
+            document_sizes[path] = document_sizes.get(path, 0) + extra
+    size = sum(document_sizes.values())
+    if (size > settings.REPOSITORY_BYTES or size + service.owner_bytes(account) > settings.ACCOUNT_BYTES
+            or any(used > settings.DOCUMENT_BYTES for used in document_sizes.values())):
         raise ValidationError("The copy exceeds the configured storage limits.")
     repo = service.save_repository(account, {"name": name, "description": source.description, "public": False})
     for file in source.trackedfile_set.all():
@@ -48,6 +55,10 @@ def copy_repository(account, pk, name):
                 author=original.author, message=original.message, data=original.data, approved=original.approved,
                 approved_by=original.approved_by)
             Version.objects.filter(pk=copied.pk).update(created_at=original.created_at)
+    if graph:
+        RepositoryGraph.objects.create(repository=repo, nodes=graph.nodes, refs=graph.refs)
+        for obj in GraphObject.objects.filter(repository=source).iterator(chunk_size=1):
+            object_store.persist(repo, obj.digest, object_store.read(obj))
     return repo
 
 

@@ -128,3 +128,48 @@ class DesktopToken(models.Model):
     repository = models.ForeignKey(ManagedRepository, on_delete=models.CASCADE)
     expires = models.DateTimeField()
     session_hash = models.CharField(max_length=64)
+
+
+class DesktopSession(models.Model):
+    account = models.ForeignKey(Account, on_delete=models.CASCADE)
+    epoch = models.CharField(max_length=128)
+    code = models.CharField(max_length=128, null=True, unique=True)
+    challenge = models.CharField(max_length=64)
+    access = models.CharField(max_length=128, null=True, unique=True)
+    refresh = models.CharField(max_length=128, null=True, unique=True)
+    access_expires = models.DateTimeField(null=True)
+    expires = models.DateTimeField()
+
+
+class RepositoryGraph(models.Model):
+    repository = models.OneToOneField(ManagedRepository, on_delete=models.CASCADE)
+    nodes = models.JSONField(default=dict)
+    refs = models.JSONField(default=dict)
+
+
+class GraphObject(models.Model):
+    storage_alias = models.CharField(max_length=100,blank=True)
+    storage_name = models.TextField(blank=True)
+    repository = models.ForeignKey(ManagedRepository, on_delete=models.CASCADE)
+    digest = models.CharField(max_length=64)
+    data = models.BinaryField()
+    size = models.PositiveIntegerField()
+
+    class Meta:
+        unique_together = [("repository", "digest")]
+
+
+class PendingObjectDeletion(models.Model):
+    storage_alias = models.CharField(max_length=100)
+    storage_name = models.TextField()
+
+
+class MergeRequest(models.Model):
+    repository = models.ForeignKey(ManagedRepository,on_delete=models.CASCADE)
+    author = models.ForeignKey(Account,null=True,on_delete=models.SET_NULL)
+    source = models.CharField(max_length=100)
+    target = models.CharField(max_length=100)
+    source_head = models.CharField(max_length=64)
+    target_head = models.CharField(max_length=64)
+    status = models.CharField(max_length=12,default="Open")
+    created = models.DateTimeField(auto_now_add=True)
