@@ -8,6 +8,22 @@ from .office_diff import compare_file
 
 
 class DesktopActions:
+    def show_account(self, username):
+        if username:
+            self.prefs.setValue("username", username)
+        else:
+            self.prefs.remove("username")
+        self.account_button.set_value(username or "Signed out")
+
+    def restore_account(self, server):
+        username = self.prefs.value("username", "")
+        def restored(name):
+            self.show_account(name)
+            self.status.clear()
+
+        self.run_job(lambda: session.saved_username(server, username), restored,
+                     "Checking desktop account…", modal=False)
+
     def account(self):
         action, ok = QInputDialog.getItem(
             self, "Desktop account", "Account", ["Sign in", "Sign out"], 0, False
@@ -30,7 +46,10 @@ class DesktopActions:
 
         def done(result):
             self.prefs.setValue("server", server)
+            self.show_account(result["username"] if result else "")
             self.status.setText("Signed in as " + result["username"] if result else "Signed out.")
+            if result:
+                self.bring_to_front()
 
         self.run_job(
             lambda: session.login(server) if action == "Sign in" else session.logout(server),
@@ -57,7 +76,7 @@ class DesktopActions:
                 "Cloning repository...",
             )
 
-    def graph_sync(self):
+    def graph_sync(self, action=None):
         repo = self.repo
         options = ["Clone", "Legacy working copy"]
         if repo:
@@ -66,9 +85,10 @@ class DesktopActions:
                 if not repo.remote_url
                 else ["Status", "Fetch", "Pull", "Push", "Sync"] + options
             )
-        action, ok = QInputDialog.getItem(self, "Remote repositories", "Operation", options, 0, False)
-        if not ok:
-            return
+        if not action:
+            action, ok = QInputDialog.getItem(self, "Remote repositories", "Operation", options, 0, False)
+            if not ok:
+                return
         if action == "Clone":
             self.clone_remote()
             return
@@ -97,18 +117,19 @@ class DesktopActions:
 
         self.run_job(work, done, action)
 
-    def branch_actions(self):
+    def branch_actions(self, action=None, name=None):
         repo = self.repo
         if not repo:
             return
         actions = ["Create", "Switch", "Compare", "Merge", "Rename", "Delete", "Revert latest commit"]
         if repo.remote_url:
             actions.extend(["Rename remote branch", "Delete remote branch"])
-        action, ok = QInputDialog.getItem(
-            self, "Branches", f"Current branch: {repo.active_branch}", actions, 0, False
-        )
-        if not ok:
-            return
+        if not action:
+            action, ok = QInputDialog.getItem(
+                self, "Branches", f"Current branch: {repo.active_branch}", actions, 0, False
+            )
+            if not ok:
+                return
         names = list(repo.branch_set.order_by("name").values_list("name", flat=True))
         if action == "Create":
             name, ok = QInputDialog.getText(self, "Create branch", "Branch name")
@@ -185,9 +206,10 @@ class DesktopActions:
                 names.extend(
                     "remote:" + name for name in sorted(repo.remote_refs) if repo.remote_refs[name]
                 )
-            name, ok = QInputDialog.getItem(self, action, "Branch", names, 0, False)
-            if not ok:
-                return
+            if name is None:
+                name, ok = QInputDialog.getItem(self, action, "Branch", names, 0, False)
+                if not ok:
+                    return
             if action == "Delete":
                 if (
                     QMessageBox.question(self, action, "Delete branch " + name + "?")

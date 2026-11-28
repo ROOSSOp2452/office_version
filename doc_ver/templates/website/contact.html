@@ -1,0 +1,11 @@
+{% extends "website/base.html" %}
+{% block style %}
+.contact{display:grid;grid-template-columns:1fr 1.35fr;gap:8%;align-items:start}.contact h1{margin-bottom:22px}.panel{padding:clamp(20px,3vw,40px);background:#fff;border:1px solid var(--line);border-radius:14px}.fields{display:grid;grid-template-columns:1fr 1fr;gap:18px}.field{min-width:0}.field:last-child{grid-column:1/-1}.field label{display:block;font-weight:600;margin-bottom:6px}.field input,.field select,.field textarea{padding:10px 12px;width:100%;border:1px solid #a5b6ac;border-radius:6px;color:var(--ink);background:#fff}.field textarea{resize:vertical}.panel button{margin-top:20px;cursor:pointer}.errorlist{margin:5px 0;color:#952e20;padding-left:20px}.notice{padding:12px;background:var(--wash);margin-bottom:18px;border-left:3px solid var(--green)}@media(max-width:800px){.contact{grid-template-columns:1fr;gap:26px}}@media(max-width:520px){.fields{grid-template-columns:1fr}}
+{% endblock %}
+{% block content %}<div class="wrap section contact"><section><p class="kicker">Contact Us</p><h1>Get in touch.</h1><p class="lead">Have a question about document history, installation or working with a team? Send your inquiry to the Folio History team.</p></section>
+<form class="panel" method="post">{% csrf_token %}
+{% for message in messages %}<p class="notice" role="status">{{ message }}</p>{% endfor %}
+{% if form.errors %}<p role="alert">Please review the message below.</p>{% endif %}{{ form.non_field_errors }}
+{% for field in form.hidden_fields %}{{ field }}{% endfor %}
+<div class="fields">{% for field in form.visible_fields %}<div class="field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endfor %}</div>
+<button class="button" type="submit">Send inquiry</button></form></div>{% endblock %}

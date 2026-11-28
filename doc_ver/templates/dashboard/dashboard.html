@@ -1,5 +1,5 @@
 {% extends 'dashboard/base.html' %}{% block content %}
-{% if title != 'Activity' %}<div class="cards"><section><h2>{{ user.username }}</h2>{% if user.picture %}<img src="{% url 'picture' %}" alt="Profile picture" width="72">{% endif %}
+{% if title != 'Activity' %}<div class="cards"><section><h2>{{ user.username }}</h2><img src="{% url 'picture' %}" alt="Profile picture" width="72">
 <p>{{ user.bio }}</p><p>{{ user.timezone }}</p><p>{{ user.email }} · {{ user.mobile }}</p><p>Joined {{ user.date_joined|date }} · Last signed in {{ user.last_login }}</p></section>
 <section><h2>Repository usage</h2><p>{{ count }} used · {{ remaining }} remaining</p><a href="{% url 'repo_new' %}">Create repository</a>
 {% include 'dashboard/usage.html' %}</section></div>{% endif %}

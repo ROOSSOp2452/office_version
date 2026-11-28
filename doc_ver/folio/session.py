@@ -1,9 +1,11 @@
 import base64
 import hashlib
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+from queue import Empty, Queue
 import secrets
-import time
+from threading import Thread
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request, build_opener
 import webbrowser
@@ -48,7 +50,7 @@ def exchange(server, fields):
 def login(server):
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-    code = []
+    codes = Queue()
 
     class Callback(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -60,23 +62,47 @@ def login(server):
             if uri.path != "/callback" or fields.get("state") != [state] or not fields.get("code"):
                 self.send_error(400)
                 return
-            code.append(fields["code"][0])
+            codes.put(fields["code"][0])
             self.send_response(200)
-            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
             self.end_headers()
-            self.wfile.write(b"Return to Folio Desktop to continue.")
+            self.wfile.write(
+                b'<!doctype html><html lang="en"><meta charset="utf-8"><title>Folio Desktop</title>'
+                b'<main><h1>Continue in Folio Desktop</h1><p>You can close this tab.</p>'
+                b'<a href="foliohistory://open">Open Folio Desktop</a></main></html>'
+            )
 
-    with HTTPServer(("127.0.0.1", 0), Callback) as callback:
-        callback.timeout = 1
+    with ThreadingHTTPServer(("127.0.0.1", 0), Callback) as callback:
         query = urlencode(dict(challenge=challenge, state=state, port=callback.server_port))
-        webbrowser.open(server + "/desktop/authorize/?" + query)
-        deadline = time.monotonic() + 180
-        while not code and time.monotonic() < deadline:
-            callback.handle_request()
-    if not code:
-        raise ValueError("Desktop sign-in timed out.")
-    return exchange(server, dict(grant_type="authorization_code", code=code[0], verifier=verifier))
+        listener = Thread(target=callback.serve_forever, daemon=True)
+        listener.start()
+        try:
+            if not webbrowser.open(server + "/desktop/authorize/?" + query):
+                raise ValueError("Could not open the browser. Check your default browser and start sign-in again.")
+            code = codes.get(timeout=180)
+        except Empty:
+            raise ValueError("Desktop sign-in timed out. Start sign-in again in Folio Desktop.") from None
+        finally:
+            callback.shutdown()
+            listener.join()
+    return exchange(server, dict(grant_type="authorization_code", code=code, verifier=verifier))
+
+
+def saved_username(server, username):
+    refresh = credentials().get_password("Folio History", server)
+    if not refresh:
+        return ""
+    if username:
+        return username
+    # Older installations stored only the refresh token.
+    try:
+        return exchange(server, dict(grant_type="refresh_token", refresh_token=refresh))["username"]
+    except HTTPError as error:
+        if error.code == 401:
+            return ""
+        raise
 
 
 def access(server):
@@ -89,8 +115,6 @@ def access(server):
 def logout(server):
     refresh = credentials().get_password("Folio History", server)
     if refresh:
-        from urllib.error import HTTPError
-
         try:
             exchange(server, dict(grant_type="revoke", refresh_token=refresh))
         except HTTPError as error:

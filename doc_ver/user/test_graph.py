@@ -53,7 +53,7 @@ class GraphIntegration(TestCase):
         with override_settings(ACCOUNT_BYTES=len(data)):
             self.assertEqual(self.client.post(self.url, payload, content_type="application/json", headers=self.headers).status_code, 200)
             self.assertEqual(self.client.get("/profile/").context["storage"]["percent"], 100)
-            self.assertEqual(self.client.get("/").context["versions"], 1)
+            self.assertEqual(self.client.get("/dashboard/").context["versions"], 1)
             self.assertContains(self.client.get(reverse("storage", args=[self.repo.pk])), "draft.docx")
             with self.assertRaisesMessage(ValidationError, "storage limits"):
                 copy_repository(self.account, self.repo.pk, "Copy")
@@ -61,7 +61,7 @@ class GraphIntegration(TestCase):
             with self.assertRaisesMessage(ValidationError, "Account storage limit"):
                 commit(self.account, other.pk, "Draft.docx", data, "Another copy")
             commit(self.account, self.repo.pk, "draft.docx", data, "Promote draft")
-            self.assertEqual(self.client.get("/").context["storage"]["used"], len(data))
+            self.assertEqual(self.client.get("/dashboard/").context["storage"]["used"], len(data))
         copied = copy_repository(self.account, self.repo.pk, "Copy")
         self.assertEqual(copied.repositorygraph.refs["draft"], key)
         self.assertEqual(copied.graphobject_set.get(digest=digest).size, len(data))
@@ -97,6 +97,33 @@ class GraphIntegration(TestCase):
                 "/api/desktop/token/", dict(grant_type="revoke", refresh_token=rotated["refresh_token"])
             ).json()["revoked"]
         )
+
+    def test_desktop_receives_callback_with_idle_browser_connection(self):
+        from http.client import HTTPConnection
+        from socket import create_connection
+        from unittest.mock import patch
+        from folio import session
+
+        def browser(url):
+            consent = urlsplit(url)
+            response = self.client.post(consent.path + "?" + consent.query)
+            callback = urlsplit(response.url)
+            with create_connection((callback.hostname, callback.port), timeout=3):
+                connection = HTTPConnection(callback.hostname, callback.port, timeout=3)
+                try:
+                    connection.request("GET", callback.path + "?" + callback.query)
+                    page = connection.getresponse()
+                    self.assertEqual(page.status, 200)
+                    self.assertIn(b'href="foliohistory://open"', page.read())
+                finally:
+                    connection.close()
+            return True
+
+        def exchange(server, fields):
+            return self.client.post("/api/desktop/token/", fields).json()
+
+        with patch.object(session.webbrowser, "open", browser), patch.object(session, "exchange", exchange):
+            self.assertEqual(session.login("http://localhost")["username"], self.account.username)
 
     def test_local_push_clone_fetch_and_pull(self):
         from unittest.mock import patch

@@ -58,7 +58,7 @@ class ModuleTests(TestCase):
     def test_identifiers_remember_and_rate_limit(self):
         for identifier in ("Owner", "OWNER@example.org", "+91 99999 99991"):
             self.client.logout()
-            self.assertRedirects(self.client.post("/login/", {"identifier": identifier, "password": PASSWORD, "remember": "1"}), "/")
+            self.assertRedirects(self.client.post("/login/", {"identifier": identifier, "password": PASSWORD, "remember": "1"}), "/dashboard/")
             self.assertFalse(self.client.session.get_expire_at_browser_close())
         for _ in range(10):
             self.client.post("/login/", {"identifier": "owner", "password": "bad"})
@@ -126,12 +126,12 @@ class ModuleTests(TestCase):
         previous = Client()
         previous.force_login(self.owner)
         self.client.post("/settings/deactivate/", {"password": PASSWORD})
-        self.assertRedirects(previous.get("/"), "/login/?next=/")
-        self.assertRedirects(self.client.post("/login/", {"identifier": "owner", "password": PASSWORD}), "/")
+        self.assertRedirects(previous.get("/dashboard/"), "/login/?next=/dashboard/")
+        self.assertRedirects(self.client.post("/login/", {"identifier": "owner", "password": PASSWORD}), "/dashboard/")
         self.client.post("/settings/delete/", {"password": PASSWORD})
         self.assertRedirects(self.client.post("/login/", {"identifier": "owner", "password": PASSWORD}), "/recovery/")
         self.assertRedirects(self.client.get("/repositories/"), "/recovery/")
-        self.assertRedirects(self.client.post("/recovery/"), "/")
+        self.assertRedirects(self.client.post("/recovery/"), "/dashboard/")
         self.assertTrue(Repository.objects.filter(pk=self.repo.pk).exists())
         self.assertFalse(DeletionRequest.objects.exists())
 
@@ -179,6 +179,9 @@ class ModuleTests(TestCase):
 
     def test_profile_and_picture(self):
         import base64
+        self.assertContains(self.client.get("/profile/"), 'src="/profile/picture/"')
+        self.assertRedirects(self.client.get("/profile/picture/"), "/static/user/default-profile.svg",
+                             fetch_redirect_response=False)
         response = self.client.post("/settings/", {"action": "profile", "username": "new-owner",
                                     "timezone": "Asia/Kolkata", "bio": "Document editor"})
         self.assertRedirects(response, "/settings/")
@@ -193,7 +196,7 @@ class ModuleTests(TestCase):
         new = "Correct#Typhoon98"
         response = self.client.post("/password/change/", {"old_password": PASSWORD, "new_password1": new, "new_password2": new})
         self.assertRedirects(response, "/settings/")
-        self.assertRedirects(old.get("/"), "/login/?next=/")
+        self.assertRedirects(old.get("/dashboard/"), "/login/?next=/dashboard/")
         self.client.logout()
         self.client.post("/password/forgot/", {"email": self.owner.email})
         link = re.search(r"http://testserver(/[^\s]+)", mail.outbox[0].body).group(1)

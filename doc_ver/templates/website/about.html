@@ -1,0 +1,11 @@
+{% extends "website/base.html" %}
+{% block style %}
+.intro{max-width:790px}.intro h1{margin-bottom:24px}.story{display:grid;grid-template-columns:minmax(160px,1fr) 2fr;gap:8%;border-bottom:1px solid var(--line);padding-block:36px}.story:first-child{padding-top:0}.story h2{font-size:2.05rem}.story p{max-width:65ch;font-size:1.08rem}.story:last-of-type{margin-bottom:26px}@media(max-width:670px){.story{grid-template-columns:1fr;gap:12px}}
+{% endblock %}
+{% block content %}
+<section class="band section"><div class="wrap"><div class="intro"><p class="kicker">About Folio History</p><h1>A history that stays with the document.</h1><p class="lead">Our mission is to give people who work in documents the same control over revisions that software teams have over code.</p></div></div></section>
+<section class="wrap section"><div class="story"><h2>Beyond “final copy”</h2><p>A proposal can collect a dozen filenames before approval. Email attachments separate comments from the drafts they describe. Folio groups snapshots into commits, so you can follow a change back to the document and decision that introduced it.</p></div>
+<div class="story"><h2>Your choice of editor</h2><p>Folio tracks the saved Office file in your folder. Write in Word or WPS Writer, update a spreadsheet or revise a presentation. The desktop app compares the saved versions across those edits.</p></div>
+<div class="story"><h2>Local by default</h2><p>Your working files and commit history live on your computer. You can review and restore drafts offline, then publish a repository when collaborators need access. Branches give reviewers room to explore a change before merging it.</p></div>
+<div class="story"><h2>Where we’re headed</h2><p>Our vision is a document workflow where anyone can trace a decision, try an alternative and bring the best edits together. Local ownership and readable comparisons guide that work.</p></div><div class="actions"><a class="button" href="{% url 'home' %}#workflow">Explore the workflow</a><a class="button light" href="{% url 'contact' %}">Contact Us</a></div></section>
+{% endblock %}

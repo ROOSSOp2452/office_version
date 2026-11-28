@@ -13,6 +13,82 @@ from folio.window import Window
 
 
 class Desktop(unittest.TestCase):
+    def test_unified_diff_preserves_blank_lines_and_office_locations(self):
+        from PySide6.QtCore import Qt
+        from folio.diff_table import DiffTable
+
+        model = DiffTable()
+        model.show_rows([
+            ("Added", "Line", "– → 49", "", ""),
+            ("Modified", "Line", "15 → 50", "Draft", "Final"),
+            ("Deleted", "Cell", "Budget!A2", "100", ""),
+        ])
+        displayed = [
+            tuple(model.data(model.index(i, j), Qt.ItemDataRole.DisplayRole) for j in range(4))
+            for i in range(model.rowCount())
+        ]
+        self.assertEqual(displayed, [
+            ("", "49", "+", ""),
+            ("15", "", "−", "Draft"),
+            ("", "50", "+", "Final"),
+            ("", "", "@@", "Cell Budget!A2"),
+            ("", "", "−", "100"),
+        ])
+        self.assertEqual([line[0] for line in model.lines], [0, 1, 1, 2, 2])
+
+    def test_account_toolbar_sign_in_restart_and_sign_out(self):
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        app = QApplication.instance() or QApplication([])
+        call_command("migrate", verbosity=0)
+
+        def run_job(window, work, done, label, modal=True):
+            done(work())
+
+        with TemporaryDirectory() as temp:
+            prefs = QSettings(str(Path(temp) / "prefs.ini"), QSettings.Format.IniFormat)
+            with patch("folio.window.QSettings", return_value=prefs), patch.object(Window, "run_job", run_job), \
+                 patch("folio.actions.QInputDialog.getText", return_value=("https://folio.test", True)), \
+                 patch("folio.actions.QInputDialog.getItem", side_effect=[("Sign in", True), ("Sign out", True)]), \
+                 patch("folio.actions.session.login", return_value={"username": "writer"}), \
+                 patch("folio.actions.session.credentials") as vault, patch("folio.actions.session.logout", return_value=None):
+                window = Window()
+                try:
+                    self.assertEqual(window.account_button.value.text(), "Signed out")
+                    window.show()
+                    window.showMinimized()
+                    with patch.object(window, "activateWindow") as activate:
+                        window.account_button.click()
+                        activate.assert_called_once_with()
+                    self.assertFalse(window.isMinimized())
+                    app.processEvents()
+                    self.assertEqual(window.account_button.value.text(), "writer")
+                    label = window.account_button.value
+                    self.assertGreaterEqual(label.width(), label.sizeHint().width())
+                finally:
+                    window.close()
+                vault.return_value.get_password.return_value = "saved-refresh"
+                window = Window()
+                try:
+                    self.assertEqual(window.account_button.value.text(), "writer")
+                    window.account_button.click()
+                    self.assertEqual(window.account_button.value.text(), "Signed out")
+                    self.assertFalse(prefs.contains("username"))
+                finally:
+                    window.close()
+
+    def test_restore_account_from_older_desktop(self):
+        from folio import session
+
+        with patch.object(session, "credentials") as vault, patch.object(session, "exchange") as exchange:
+            vault.return_value.get_password.return_value = "saved-refresh"
+            exchange.return_value = {"username": "writer"}
+            self.assertEqual(session.saved_username("https://folio.test", ""), "writer")
+            exchange.assert_called_once_with("https://folio.test", {
+                "grant_type": "refresh_token", "refresh_token": "saved-refresh",
+            })
+            vault.return_value.get_password.return_value = None
+            self.assertEqual(session.saved_username("https://folio.test", "writer"), "")
+
     def test_external_edit_commit_compare_restore(self):
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         app = QApplication.instance() or QApplication([])

@@ -5,8 +5,9 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import PasswordChangeView, PasswordResetConfirmView
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.http import Http404, HttpResponse
+from django.http import HttpResponse
 from django.shortcuts import redirect, render
+from django.templatetags.static import static
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
@@ -135,7 +136,7 @@ def settings_page(request):
 @login_required
 def picture(request):
     if not request.user.picture:
-        raise Http404
+        return redirect(static("user/default-profile.svg"))
     return HttpResponse(bytes(request.user.picture), content_type="image/png")
 
 

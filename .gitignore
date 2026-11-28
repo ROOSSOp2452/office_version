@@ -10,3 +10,4 @@ doc_ver/folio/migrations/0002_commit_description_commit_merge_parent_and_more.py
 /doc_ver/folio/migrations
 doc_ver/folio/migrations/0003_commit_wire_key_repository_remote_refs_and_more.py
 doc_ver/folio/migrations/0002_commit_description_commit_merge_parent_and_more.py
+/doc_ver/website/migrations

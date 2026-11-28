@@ -5,10 +5,12 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QSettings, QTimer
+from PySide6.QtCore import Qt, QSettings, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
     QLineEdit, QListWidget, QMainWindow, QMessageBox, QPushButton, QSplitter, QTabWidget,
-    QTableView, QVBoxLayout, QWidget)
+    QTableView, QVBoxLayout, QWidget, QStackedWidget, QPlainTextEdit, QMenu, QCheckBox)
+from .desktop_style import STYLE, ToolbarButton
 from .diff_table import DiffTable
 
 from .actions import DesktopActions
@@ -19,7 +21,10 @@ from .monitor import observe
 
 def panel():
     widget = QWidget()
-    return widget, QVBoxLayout(widget)
+    layout = QVBoxLayout(widget)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(0)
+    return widget, layout
 
 
 def button(label, slot):
@@ -33,25 +38,41 @@ class Comparison(QWidget):
         super().__init__()
         self.staging = staging
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
         self.files = QListWidget()
         self.summary = QLabel("No changes")
         self.summary.setWordWrap(True)
         self.grid = QTableView()
         self.model = DiffTable(self.grid)
         self.grid.setModel(self.model)
-        self.grid.verticalHeader().setDefaultSectionSize(68)
+        self.grid.setStyleSheet("QTableView { font: 10pt 'Consolas'; selection-background-color: #b6d8fc; selection-color: #24292f; }")
+        self.grid.setShowGrid(False)
+        self.grid.setWordWrap(True)
+        self.grid.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self.grid.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         self.grid.doubleClicked.connect(self.detail)
-        self.grid.verticalHeader().hide()
-        for col in (2, 3):
-            self.grid.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeMode.Stretch)
-        split = QSplitter()
-        split.addWidget(self.files)
-        right, parts = panel()
-        parts.addWidget(self.summary)
-        parts.addWidget(self.grid)
-        split.addWidget(right)
-        split.setSizes([265, 740])
-        layout.addWidget(split)
+        vertical = self.grid.verticalHeader()
+        vertical.hide()
+        vertical.setMinimumSectionSize(20)
+        vertical.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        header = self.grid.horizontalHeader()
+        header.hide()
+        header.setMinimumSectionSize(18)
+        for col, width in enumerate((44, 44, 24)):
+            header.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
+            self.grid.setColumnWidth(col, width)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        # Wrapped paragraphs need a new height when the sidebar or window moves.
+        self.reflow = QTimer(self)
+        self.reflow.setSingleShot(True)
+        self.reflow.timeout.connect(self.grid.resizeRowsToContents)
+        header.sectionResized.connect(lambda col, old, new: self.reflow.start(50) if col == 3 else None)
+        self.summary.setObjectName("strip")
+        if not staging:
+            layout.addWidget(self.files, 1)
+        layout.addWidget(self.summary)
+        layout.addWidget(self.grid, 3)
         self.rows = []
         self.files.currentRowChanged.connect(self.select)
 
@@ -67,7 +88,9 @@ class Comparison(QWidget):
             name = row["file_path"]
             if row["previous_path"]:
                 name = f"{row['previous_path']} → {name}"
-            self.files.addItem(f"{row['status']}   {name}")
+            status = row["status"]
+            self.files.addItem(f"{name}   {status}")
+            self.files.item(self.files.count() - 1).setToolTip(f"{status}: {name}")
             if self.staging:
                 item = self.files.item(self.files.count()-1)
                 item.setCheckState(Qt.CheckState.Unchecked if row["file_path"] in excluded else Qt.CheckState.Checked)
@@ -79,12 +102,15 @@ class Comparison(QWidget):
     def select(self, index):
         diff = self.rows[index]["pending"] if 0 <= index < len(self.rows) else []
         counts = Counter(f"{kind.lower()} {action.lower()}" for action, kind, *_ in diff)
-        self.summary.setText("  ·  ".join(f"{n} {label}" for label,n in counts.items()) or
+        summary = ("  ·  ".join(f"{n} {label}" for label,n in counts.items()) or
                              ("No line, table or media differences." if index >= 0 else "No changes"))
+        self.summary.setTextFormat(Qt.TextFormat.PlainText)
+        self.summary.setText(f"{self.rows[index]['file_path']}    ·    {summary}" if index >= 0 else summary)
         self.model.show_rows(diff)
 
     def detail(self, index):
-        action, kind, loc, a, b = self.model.rows[index.row()]
+        source = self.model.lines[index.row()][0]
+        action, kind, loc, a, b = self.model.rows[source]
         dialog = QMessageBox(self)
         dialog.setWindowTitle(f"{action} · {kind} {loc}")
         dialog.setTextFormat(Qt.TextFormat.PlainText)
@@ -105,100 +131,205 @@ class Window(DesktopActions, QMainWindow):
         self.prefs = QSettings("FolioHistory", "Desktop")
         base, layout = panel()
         self.setCentralWidget(base)
-        top = QHBoxLayout()
-        top.addWidget(QLabel("Repository"))
-        self.repos = QComboBox()
-        top.addWidget(self.repos, 1)
-        top.addWidget(button("Create repository", self.create_repo))
-        top.addWidget(button("Remote sync", self.graph_sync))
-        top.addWidget(button("Account", self.account))
-        self.branch_button = button("Branches", self.branch_actions)
-        top.addWidget(self.branch_button)
-        top.addWidget(button("Add folder…", self.add_repo))
-        self.settings_btn = button("Settings…", self.settings)
-        top.addWidget(self.settings_btn)
-        layout.addLayout(top)
+        self.setStyleSheet(STYLE)
+        file_menu = self.menuBar().addMenu("&File")
+        file_menu.addAction("New repository…", self.create_repo)
+        file_menu.addAction("Add local repository…", self.add_repo)
+        file_menu.addAction("Clone repository…", self.clone_remote)
+        file_menu.addAction("Account…", self.account)
+        file_menu.addSeparator()
+        file_menu.addAction("Exit", self.close)
+        view = self.menuBar().addMenu("&View")
+        view.addAction("Changes", lambda: self.tabs.setCurrentIndex(0), "Ctrl+1")
+        view.addAction("History", lambda: self.tabs.setCurrentIndex(1), "Ctrl+2")
+        repository = self.menuBar().addMenu("&Repository")
+        repository.addAction("Remote sync…", self.graph_sync)
+        self.settings_btn = repository.addAction("Repository settings…", self.settings)
+        branch = self.menuBar().addMenu("&Branch")
+        self.manage_branches = branch.addAction("Manage branches…", self.branch_actions)
+        help_menu = self.menuBar().addMenu("&Help")
+        help_menu.addAction("About Folio History", lambda: QMessageBox.about(
+            self, "About Folio History", "Folio History tracks changes to Word, Excel and PowerPoint documents."))
+
+        toolbar = QWidget()
+        toolbar.setObjectName("toolbar")
+        top = QHBoxLayout(toolbar)
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(0)
+        self.repo_button = ToolbarButton("repository", "Current repository", "Select repository", True)
+        self.repo_button.setFixedWidth(280)
+        self.repo_menu = QMenu(self)
+        self.repo_button.clicked.connect(lambda: self.repo_menu.popup(
+            self.repo_button.mapToGlobal(self.repo_button.rect().bottomLeft())))
+        self.branch_button = ToolbarButton("branch", "Current branch", "—", True)
+        self.branch_button.setFixedWidth(230)
+        self.branch_button.clicked.connect(self.show_branch_menu)
+        self.sync_button = ToolbarButton("sync", "Remote", "Publish repository")
+        self.sync_button.setFixedWidth(200)
+        self.sync_button.clicked.connect(lambda: self.graph_sync(
+            "Fetch" if self.repo.remote_url else "Publish repository"))
+        for control in (self.repo_button, self.branch_button, self.sync_button):
+            top.addWidget(control)
+        top.addStretch()
+        self.account_button = ToolbarButton("account", "Account", "Signed out")
+        self.account_button.clicked.connect(self.account)
+        top.addWidget(self.account_button)
+        layout.addWidget(toolbar)
         self.welcome, welcome_layout = panel()
+        welcome_layout.setSpacing(10)
         welcome_layout.addStretch()
-        title = QLabel("Track an existing document")
-        title.setStyleSheet("font-size:22pt; font-weight:600;")
+        title = QLabel("Let's get started!")
+        title.setObjectName("heading")
         welcome_layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignCenter)
-        welcome_layout.addWidget(QLabel("Choose a folder containing Word, Excel or PowerPoint documents. Edit them in Office or WPS."),
-                                 alignment=Qt.AlignmentFlag.AlignCenter)
-        self.choose_folder = button("Choose document folder…", self.add_repo)
-        self.choose_folder.setStyleSheet("background:#1859a9; color:white; border-radius:4px; padding:9px 18px;")
-        welcome_layout.addWidget(self.choose_folder, alignment=Qt.AlignmentFlag.AlignCenter)
+        for label, slot in (("Clone a repository…", self.clone_remote),
+                            ("Create a new repository…", self.create_repo),
+                            ("Add an existing repository…", self.add_repo)):
+            control = button(label, slot)
+            control.setFixedWidth(260)
+            welcome_layout.addWidget(control, alignment=Qt.AlignmentFlag.AlignCenter)
+        self.choose_folder = control
         welcome_layout.addStretch()
         layout.addWidget(self.welcome, 1)
+
+        self.workspace = QSplitter()
+        self.workspace.setHandleWidth(1)
+        self.workspace.setChildrenCollapsible(False)
+        layout.addWidget(self.workspace, 1)
         self.tabs = QTabWidget()
-        layout.addWidget(self.tabs)
-        page, parts = panel()
+        self.tabs.setDocumentMode(True)
+        self.tabs.tabBar().setExpanding(True)
+        self.workspace.addWidget(self.tabs)
+        self.workspace.splitterMoved.connect(lambda position, index: self.repo_button.setFixedWidth(position))
+        changes, parts = panel()
+        self.count_label = QCheckBox("0 changed files")
+        self.count_label.clicked.connect(self.toggle_all_files)
+        self.count_label.setObjectName("strip")
+        parts.addWidget(self.count_label)
         self.working = Comparison(staging=True)
-        parts.addWidget(self.working)
-        bar = QHBoxLayout()
+        parts.addWidget(self.working.files, 1)
+        composer, form = panel()
+        composer.setObjectName("composer")
+        form.setContentsMargins(10, 10, 10, 10)
+        form.setSpacing(6)
         self.message = QLineEdit()
-        self.message.setPlaceholderText("Describe this commit")
-        bar.addWidget(self.message, 1)
-        self.description = QLineEdit()
-        self.description.setPlaceholderText("Optional description")
-        bar.addWidget(self.description, 1)
-        self.commit_btn = button("Commit selected", self.commit)
-        bar.addWidget(self.commit_btn)
-        parts.addLayout(bar)
-        self.tabs.addTab(page, "Changes")
+        self.message.setPlaceholderText("Summary")
+        form.addWidget(self.message)
+        self.description = QPlainTextEdit()
+        self.description.setFixedHeight(72)
+        self.description.setPlaceholderText("Description")
+        form.addWidget(self.description)
+        self.commit_btn = button("Commit", self.commit)
+        self.commit_btn.setObjectName("primary")
+        self.working.files.itemChanged.connect(self.update_selection)
+        form.addWidget(self.commit_btn)
+        parts.addWidget(composer)
+        self.tabs.addTab(changes, "Changes")
+        self.commit_list = QListWidget()
+        self.tabs.addTab(self.commit_list, "History")
+        self.details = QStackedWidget()
+        self.workspace.addWidget(self.details)
+        self.workspace.setStretchFactor(1, 1)
+        self.workspace.setSizes([280, 890])
+        self.changes_detail = QStackedWidget()
+        self.details.addWidget(self.changes_detail)
+        empty, empty_layout = panel()
+        empty_layout.setSpacing(8)
+        empty_layout.addStretch()
+        title = QLabel("No local changes")
+        title.setObjectName("heading")
+        empty_layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignCenter)
+        empty_layout.addWidget(QLabel("Edit a document in your repository to see changes here."),
+                               alignment=Qt.AlignmentFlag.AlignCenter)
+        empty_layout.addWidget(button("Show in Explorer", lambda: QDesktopServices.openUrl(
+            QUrl.fromLocalFile(self.repo.root_path))), alignment=Qt.AlignmentFlag.AlignCenter)
+        empty_layout.addStretch()
+        self.changes_detail.addWidget(empty)
+        self.changes_detail.addWidget(self.working)
         history, parts = panel()
         bar = QHBoxLayout()
+        bar.setContentsMargins(8, 6, 8, 6)
         self.left, self.right = QComboBox(), QComboBox()
-        for label, box in (("From",self.left),("To",self.right)):
+        for label, box in (("From", self.left), ("To", self.right)):
             bar.addWidget(QLabel(label))
+            box.setMinimumWidth(60)
             bar.addWidget(box, 1)
         bar.addWidget(button("Compare", self.compare))
         parts.addLayout(bar)
         self.historical = Comparison()
-        self.commit_files = QComboBox()
-        self.commit_files.setToolTip("Files changed by the selected destination commit")
-        parts.addWidget(self.commit_files)
-        parts.addWidget(self.historical)
+        parts.addWidget(self.historical, 1)
         bar = QHBoxLayout()
-        bar.addWidget(QLabel("Document at selected “To” commit"))
+        bar.setContentsMargins(8, 6, 8, 6)
         self.versions = QComboBox()
-        bar.addWidget(self.versions,1)
+        bar.addWidget(self.versions, 1)
         bar.addWidget(button("Restore document…", self.restore))
         parts.addLayout(bar)
-        self.tabs.addTab(history,"History")
-        self.status = QLabel("Select a document folder to begin.")
+        self.details.addWidget(history)
+        self.tabs.currentChanged.connect(self.details.setCurrentIndex)
+        self.commit_list.currentRowChanged.connect(self.select_commit)
+        self.status = QLabel()
+        self.status.setContentsMargins(8, 2, 8, 2)
         layout.addWidget(self.status)
-        self.setStyleSheet("QWidget {font:10pt 'Segoe UI';}"
-                           "QPushButton,QLineEdit,QComboBox {padding:6px;} QTabBar::tab {padding:8px 20px;}"
-                           "QListWidget::item {padding:7px;} QHeaderView::section {padding:5px;}")
         self.right.currentIndexChanged.connect(self.fill_versions)
-        self.repos.currentIndexChanged.connect(self.switch)
         self.reload_repos(self.prefs.value("repository",0,type=int))
+        server = self.prefs.value("server", "")
+        if server:
+            self.restore_account(server)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(200)
 
-    def reload_repos(self, selected):
-        self.repos.blockSignals(True)
-        self.repos.clear()
-        for repo in Repository.objects.order_by("name"):
-            self.repos.addItem(f"{repo.name}   ·   {repo.root_path}", repo.pk)
-        self.repos.setCurrentIndex(max(0,self.repos.findData(selected)))
-        self.repos.blockSignals(False)
-        self.switch()
+    def bring_to_front(self):
+        if self.isMinimized():
+            self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
 
-    def switch(self):
+    def reload_repos(self, selected):
+        self.repo_menu.clear()
+        repositories = list(Repository.objects.order_by("name"))
+        for repo in repositories:
+            action = self.repo_menu.addAction(repo.name)
+            action.setToolTip(repo.root_path)
+            action.triggered.connect(lambda checked=False, pk=repo.pk: self.switch(pk))
+        self.repo_menu.addSeparator()
+        self.repo_menu.addAction("Add local repository…", self.add_repo)
+        self.repo_menu.addAction("New repository…", self.create_repo)
+        if repositories and selected not in {r.pk for r in repositories}:
+            selected = repositories[0].pk
+        self.switch(selected)
+
+    def show_branch_menu(self):
+        menu = QMenu(self)
+        for name in self.repo.branch_set.order_by("name").values_list("name", flat=True):
+            action = menu.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(name == self.repo.active_branch)
+            action.triggered.connect(lambda checked=False, branch=name: self.branch_actions("Switch", branch))
+        menu.addSeparator()
+        menu.addAction("New branch…", lambda: self.branch_actions("Create"))
+        menu.addAction("Manage branches…", self.branch_actions)
+        menu.exec(self.branch_button.mapToGlobal(self.branch_button.rect().bottomLeft()))
+        menu.deleteLater()
+
+    def switch(self, selected):
         if self.future and not self.modal:
             self.done = lambda _: None
         if self.observer:
             self.observer.stop()
             self.observer.join()
             self.observer = None
-        self.repo = Repository.objects.filter(pk=self.repos.currentData()).first()
+        self.repo = Repository.objects.filter(pk=selected).first()
         self.rows = []
         self.working.display([])
         self.commit_btn.setEnabled(False)
-        self.tabs.setVisible(self.repo is not None)
+        self.changes_detail.setCurrentIndex(0)
+        self.update_selection()
+        self.status.clear()
+        self.repo_button.set_value(self.repo.name if self.repo else "Select repository")
+        self.sync_button.setEnabled(bool(self.repo))
+        self.manage_branches.setEnabled(bool(self.repo))
+        self.workspace.setVisible(self.repo is not None)
         self.welcome.setVisible(self.repo is None)
         self.branch_button.setEnabled(self.repo is not None)
         self.settings_btn.setEnabled(self.repo is not None)
@@ -217,6 +348,7 @@ class Window(DesktopActions, QMainWindow):
     def run_job(self, work, done, label, modal=True):
         if self.future and self.modal:
             return
+        self.menuBar().setEnabled(False)
         self.centralWidget().setEnabled(False)
         self.status.setText(label)
         self.done, self.modal, self.future = done, modal, self.pool.submit(work)
@@ -224,6 +356,7 @@ class Window(DesktopActions, QMainWindow):
     def tick(self):
         if self.future and self.future.done():
             job, self.future = self.future, None
+            self.menuBar().setEnabled(True)
             self.centralWidget().setEnabled(True)
             try:
                 outcome = job.result()
@@ -247,9 +380,36 @@ class Window(DesktopActions, QMainWindow):
 
     def scanned(self, rows):
         self.rows = rows
-        self.working.display(rows)
+        if rows != self.working.rows:
+            self.working.files.blockSignals(True)
+            self.working.display(rows)
+            self.working.files.blockSignals(False)
+            self.working.select(self.working.files.currentRow())
+        self.update_selection()
+        self.changes_detail.setCurrentIndex(int(bool(rows)))
         self.status.setText(f"{len(rows)} pending document(s)" if rows else "Unmodified · All documents match the latest commit")
-        self.commit_btn.setEnabled(bool(rows))
+
+    def update_selection(self):
+        files = self.working.files
+        total = files.count()
+        checked = sum(files.item(i).checkState() == Qt.CheckState.Checked for i in range(total))
+        state = Qt.CheckState.Unchecked
+        if checked:
+            state = Qt.CheckState.Checked if checked == total else Qt.CheckState.PartiallyChecked
+        self.count_label.setTristate(state == Qt.CheckState.PartiallyChecked)
+        self.count_label.setCheckState(state)
+        self.count_label.setEnabled(bool(total))
+        self.count_label.setText(f"{total} changed file" + ("" if total == 1 else "s"))
+        self.commit_btn.setEnabled(bool(checked))
+
+    def toggle_all_files(self, checked):
+        files = self.working.files
+        state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+        files.blockSignals(True)
+        for index in range(files.count()):
+            files.item(index).setCheckState(state)
+        files.blockSignals(False)
+        self.update_selection()
 
     def remote_sync(self):
         from PySide6.QtWidgets import QInputDialog
@@ -321,7 +481,7 @@ class Window(DesktopActions, QMainWindow):
         repo, msg, expected = self.repo, self.message.text(), service.signature(self.rows)
         selected = {r["file_path"] for i, r in enumerate(self.rows)
                     if self.working.files.item(i).checkState() == Qt.CheckState.Checked}
-        description = self.description.text()
+        description = self.description.toPlainText()
         def finished(_):
             self.description.clear()
             self.message.clear()
@@ -332,7 +492,15 @@ class Window(DesktopActions, QMainWindow):
 
     def history(self):
         commits = branches.history(service.current_branch(self.repo).head)
-        self.branch_button.setText("Branch: " + self.repo.active_branch)
+        self.branch_button.set_value(self.repo.active_branch)
+        self.sync_button.set_value("Fetch origin" if self.repo.remote_url else "Publish repository")
+        self.commit_btn.setText("Commit to " + self.repo.active_branch)
+        self.commit_list.blockSignals(True)
+        self.commit_list.clear()
+        for commit in commits:
+            self.commit_list.addItem(f"{commit.commit_message}\n{commit.created_at.astimezone():%d %b %Y, %H:%M}")
+        self.commit_list.setCurrentRow(0)
+        self.commit_list.blockSignals(False)
         for box in (self.left,self.right):
             box.blockSignals(True)
             box.clear()
@@ -342,21 +510,37 @@ class Window(DesktopActions, QMainWindow):
             box.blockSignals(False)
         self.left.setCurrentIndex(min(1,len(commits)-1))
         self.fill_versions()
-        self.historical.display([])
+
+    def select_commit(self, row):
+        if row >= 0:
+            self.right.setCurrentIndex(row)
+            commit = Commit.objects.get(pk=self.right.currentData())
+            parent_index = self.left.findData(commit.parent_commit_id)
+            self.left.setCurrentIndex(parent_index if parent_index >= 0 else row)
 
     def fill_versions(self):
+        self.commit_list.blockSignals(True)
+        self.commit_list.setCurrentRow(self.right.currentIndex())
+        self.commit_list.blockSignals(False)
         self.versions.clear()
-        self.commit_files.clear()
         if self.right.currentData():
             c = Commit.objects.get(pk=self.right.currentData())
-            for entry in c.commitfile_set.exclude(change_type="Unmodified").select_related("file"):
-                self.commit_files.addItem(f"{entry.change_type}   {entry.file.file_path}")
+            entries = c.commitfile_set.exclude(change_type="Unmodified").select_related(
+                "file").prefetch_related("documentchange_set").order_by("file__file_path")
+            rows = []
+            for entry in entries:
+                rows.append(dict(file_path=entry.file.file_path, previous_path=entry.previous_path,
+                                 status=entry.change_type, pending=[
+                                     (change.change_type, change.element_type, change.element_location,
+                                      change.old_content, change.new_content)
+                                     for change in entry.documentchange_set.all()]))
             self.versions.addItems(sorted(service.manifest(c)))
-            self.historical.display([])
+            self.historical.display(rows)
 
     def compare(self):
         a,b = self.left.currentData(), self.right.currentData()
         if a and b:
+            self.historical.display([])
             self.run_job(lambda: service.compare_commits(Commit.objects.get(pk=a),Commit.objects.get(pk=b)),
                          self.compared,"Comparing snapshots…")
 

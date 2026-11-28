@@ -18,7 +18,10 @@ def main():
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from hashlib import sha256
     endpoint = "folio-" + sha256(str(settings.DATA).encode()).hexdigest()[:24]
-    uri = sys.argv[1] if len(sys.argv)==2 and sys.argv[1].startswith("foliohistory://clone?") else None
+    def supported_uri(value):
+        return value == "foliohistory://open" or value.startswith("foliohistory://clone?")
+
+    uri = sys.argv[1] if len(sys.argv) == 2 and supported_uri(sys.argv[1]) else None
     if not lock.tryLock(0):
         if uri:
             socket = QLocalSocket()
@@ -42,10 +45,10 @@ def main():
             socket = server.nextPendingConnection()
             def read_uri():
                 text = bytes(socket.readAll()).decode(errors="replace")
-                if text.startswith("foliohistory://clone?") and len(text)<4096:
-                    window.showNormal()
-                    window.activateWindow()
-                    window.open_uri(text)
+                if len(text) < 4096 and supported_uri(text):
+                    window.bring_to_front()
+                    if text.startswith("foliohistory://clone?"):
+                        window.open_uri(text)
             socket.readyRead.connect(read_uri)
             socket.disconnected.connect(socket.deleteLater)
             if socket.bytesAvailable():
