@@ -14,7 +14,7 @@ from .desktop_style import STYLE, ToolbarButton
 from .diff_table import DiffTable
 
 from .actions import DesktopActions
-from . import branches, service
+from . import branches, service, working_copy
 from .models import Commit, Repository
 from .monitor import observe
 
@@ -222,6 +222,13 @@ class Window(DesktopActions, QMainWindow):
         self.commit_btn.setObjectName("primary")
         self.working.files.itemChanged.connect(self.update_selection)
         form.addWidget(self.commit_btn)
+        changes_button = QPushButton("Manage changes")
+        changes_menu = QMenu(changes_button)
+        self.stash_action = changes_menu.addAction("Stash selected changes", lambda: self.manage_changes(True))
+        self.discard_action = changes_menu.addAction("Discard selected changes…", lambda: self.manage_changes(False))
+        changes_menu.addAction("Restore stash…", self.restore_stash)
+        changes_button.setMenu(changes_menu)
+        form.addWidget(changes_button)
         parts.addWidget(composer)
         self.tabs.addTab(changes, "Changes")
         self.commit_list = QListWidget()
@@ -254,6 +261,8 @@ class Window(DesktopActions, QMainWindow):
             box.setMinimumWidth(60)
             bar.addWidget(box, 1)
         bar.addWidget(button("Compare", self.compare))
+        self.revert_btn = button("Revert commit…", self.revert_commit)
+        bar.addWidget(self.revert_btn)
         parts.addLayout(bar)
         self.historical = Comparison()
         parts.addWidget(self.historical, 1)
@@ -401,6 +410,8 @@ class Window(DesktopActions, QMainWindow):
         self.count_label.setEnabled(bool(total))
         self.count_label.setText(f"{total} changed file" + ("" if total == 1 else "s"))
         self.commit_btn.setEnabled(bool(checked))
+        self.stash_action.setEnabled(bool(checked))
+        self.discard_action.setEnabled(bool(checked))
 
     def toggle_all_files(self, checked):
         files = self.working.files
@@ -477,10 +488,54 @@ class Window(DesktopActions, QMainWindow):
     def open_folder(self, folder):
         self.run_job(lambda: service.initialize(folder),lambda r: self.reload_repos(r.pk),"Creating baseline…")
 
+    def selected_paths(self):
+        return {r["file_path"] for i, r in enumerate(self.rows)
+                if self.working.files.item(i).checkState() == Qt.CheckState.Checked}
+
+    def changes_finished(self, _):
+        self.history()
+        self.next_scan = 0
+
+    def manage_changes(self, stash):
+        repo, selected = self.repo, self.selected_paths()
+        expected = service.signature(self.rows)
+        head_id = service.current_branch(repo).head_id
+        if not stash:
+            message = (f"Discard changes to {len(selected)} selected document(s)? "
+                       "This removes selected new documents and restores tracked documents "
+                       "to their last committed versions.")
+            if QMessageBox.question(self, "Discard changes", message,
+                                    defaultButton=QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                return
+        self.run_job(lambda: working_copy.selected_changes(repo, selected, expected, head_id, stash=stash),
+                     self.changes_finished, "Stashing changes…" if stash else "Discarding changes…")
+
+    def restore_stash(self):
+        from PySide6.QtWidgets import QInputDialog
+        repo = self.repo
+        choices = {f"#{s.pk}  {s.branch_name}  ·  {s.created_at.astimezone():%d %b %Y, %H:%M}": s.pk
+                   for s in repo.stash_set.order_by("-pk")}
+        if not choices:
+            QMessageBox.information(self, "Restore stash", "This repository has no saved stashes.")
+            return
+        choice, ok = QInputDialog.getItem(self, "Restore stash", "Restore as pending changes",
+                                          list(choices), 0, False)
+        if ok:
+            self.run_job(lambda: working_copy.restore_stash(repo, choices[choice]),
+                         self.changes_finished, "Restoring stash…")
+
+    def revert_commit(self):
+        repo, commit_id = self.repo, self.right.currentData()
+        if commit_id and QMessageBox.question(self, "Revert commit",
+                f"Create a new commit reversing #{commit_id} on {repo.active_branch}? "
+                "Merge commits are reversed relative to their first parent.",
+                defaultButton=QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
+            self.run_job(lambda: working_copy.revert(repo, commit_id),
+                         self.changes_finished, "Reverting commit…")
+
     def commit(self):
         repo, msg, expected = self.repo, self.message.text(), service.signature(self.rows)
-        selected = {r["file_path"] for i, r in enumerate(self.rows)
-                    if self.working.files.item(i).checkState() == Qt.CheckState.Checked}
+        selected = self.selected_paths()
         description = self.description.toPlainText()
         def finished(_):
             self.description.clear()
@@ -523,8 +578,10 @@ class Window(DesktopActions, QMainWindow):
         self.commit_list.setCurrentRow(self.right.currentIndex())
         self.commit_list.blockSignals(False)
         self.versions.clear()
+        self.revert_btn.setEnabled(False)
         if self.right.currentData():
             c = Commit.objects.get(pk=self.right.currentData())
+            self.revert_btn.setEnabled(c.parent_commit_id is not None)
             entries = c.commitfile_set.exclude(change_type="Unmodified").select_related(
                 "file").prefetch_related("documentchange_set").order_by("file__file_path")
             rows = []

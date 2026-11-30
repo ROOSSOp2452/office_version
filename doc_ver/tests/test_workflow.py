@@ -17,7 +17,7 @@ django.setup()
 from django.core.management import call_command
 from django.db import connections
 from docx import Document
-from folio import service, storage
+from folio import service, storage, working_copy
 from folio.documents import compare
 from folio.monitor import observe
 
@@ -56,6 +56,53 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), self.first)
         self.assertEqual(service.scan(self.repo), [])
         self.assertEqual(service.initialize(self.root), self.repo)
+
+    def test_stash_rename_and_restore_with_unrelated_pending_document(self):
+        renamed = self.path.rename(self.root / "Renamed.docx")
+        other = self.root / "Other.docx"
+        other.write_bytes(doc("Leave pending"))
+        rows = service.scan(self.repo)
+        working_copy.selected_changes(self.repo, {renamed.name}, service.signature(rows),
+                                      self.baseline.pk, stash=True)
+        self.assertEqual(self.path.read_bytes(), self.first)
+        self.assertFalse(renamed.exists())
+        stash = self.repo.stash_set.get()
+        renamed.write_bytes(doc("Conflicting document"))
+        with self.assertRaises(ValueError):
+            working_copy.restore_stash(self.repo, stash.pk)
+        renamed.unlink()
+        working_copy.restore_stash(self.repo, stash.pk)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(renamed.read_bytes(), self.first)
+        self.assertTrue(other.exists())
+        self.assertFalse(self.repo.stash_set.exists())
+
+    def test_discard_selected_after_review(self):
+        self.path.unlink()
+        added = self.root / "New.docx"
+        added.write_bytes(doc("New"))
+        selected = {self.path.name, added.name}
+        expected = service.signature(service.scan(self.repo))
+        added.write_bytes(doc("Edited since review"))
+        with self.assertRaises(ValueError):
+            working_copy.selected_changes(self.repo, selected, expected, self.baseline.pk)
+        expected = service.signature(service.scan(self.repo))
+        working_copy.selected_changes(self.repo, selected, expected, self.baseline.pk)
+        self.assertEqual(self.path.read_bytes(), self.first)
+        self.assertFalse(added.exists())
+        self.assertEqual(service.scan(self.repo), [])
+
+    def test_revert_older_commit_preserves_later_changes(self):
+        self.path.write_bytes(doc("Edited"))
+        target = service.record(self.repo, "Edit draft")
+        other = self.root / "Other.docx"
+        other.write_bytes(doc("New"))
+        latest = service.record(self.repo, "Add other document")
+        reversal = working_copy.revert(self.repo, target.pk)
+        self.assertEqual(reversal.parent_commit, latest)
+        self.assertEqual(self.path.read_bytes(), self.first)
+        self.assertTrue(other.exists())
+        self.assertEqual(service.scan(self.repo), [])
 
     def test_modify_commit_compare_and_restore(self):
         self.path.write_bytes(doc("Revised", "Keep", "Appendix"))

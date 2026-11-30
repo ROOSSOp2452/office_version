@@ -118,7 +118,8 @@ class Desktop(unittest.TestCase):
                          "Unmodified" in window.status.text())
                 self.assertFalse(window.welcome.isVisible())
                 self.assertTrue(window.tabs.isVisible())
-                path.write_bytes(doc("Final draft"))
+                final = doc("Final draft")
+                path.write_bytes(final)
                 wait_for(lambda: window.working.files.count() == 1)
                 self.assertEqual(window.working.model.rows[0][4],"Final draft")
                 window.message.setText("Finish memo")
@@ -133,5 +134,30 @@ class Desktop(unittest.TestCase):
                 wait_for(lambda: window.working.files.count()==1)
                 self.assertEqual(path.read_bytes(),original)
                 self.assertEqual(window.right.count(),2)
+                window.tabs.setCurrentIndex(0)
+                window.stash_action.trigger()
+                wait_for(lambda: not window.rows)
+                self.assertEqual(path.read_bytes(), final)
+                def select_first(_parent, _title, _label, choices, *_args):
+                    return choices[0], True
+                with patch("PySide6.QtWidgets.QInputDialog.getItem", side_effect=select_first):
+                    window.restore_stash()
+                wait_for(lambda: len(window.rows) == 1)
+                self.assertEqual(path.read_bytes(), original)
+                with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+                    window.discard_action.trigger()
+                self.assertEqual(path.read_bytes(), original)
+                with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+                    window.discard_action.trigger()
+                wait_for(lambda: not window.rows)
+                self.assertEqual(path.read_bytes(), final)
+                window.tabs.setCurrentIndex(1)
+                window.commit_list.setCurrentRow(1)
+                self.assertFalse(window.revert_btn.isEnabled())
+                window.commit_list.setCurrentRow(0)
+                with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+                    window.revert_btn.click()
+                wait_for(lambda: window.right.count() == 3)
+                self.assertEqual(path.read_bytes(), original)
             finally:
                 window.close()

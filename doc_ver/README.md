@@ -30,6 +30,10 @@ Visit `http://127.0.0.1:8000/welcome/`. In another shell, run `.\venv\Scripts\py
 6. Use **Current branch** to switch branches or create a branch from a commit. Use **Branch > Manage branches** to compare, rename, merge, delete or revert the latest commit. Switching to a fetched branch creates its local tracking branch. Publish a new branch with **Push**. Remote rename and delete are explicit operations. The default branch is `main`.
 7. **History** compares two commits and restores a single document at its historical path. Restoration is a working change until committed. On the web, **Branches and reviews** provides branch files, text previews, commit history, merge requests and conflict review. Existing file histories, downloads, ZIP archives and document approvals remain available in the repository overview.
 
+Under **Changes > Manage changes**, choose **Stash selected changes** to save the checked documents locally and return them to their committed state. **Restore stash** reapplies a saved stash as pending edits and removes it from the list after success. **Discard selected changes** asks for confirmation before restoring tracked documents and removing selected new documents.
+
+Under **History**, select a commit after the baseline and choose **Revert commit** to record its reversal on the current branch. Commit, stash or discard pending edits first. Later commits remain in history. If a later edit conflicts with the reversal, Folio identifies the affected document. Reverting a merge reverses its changes relative to its first parent.
+
 ## Document comparison and merging
 
 Word comparison covers lines, sentence changes, paragraph text, tables, media and formatting properties. Excel comparison shows worksheets, cell values, formulas and style identifiers. PowerPoint comparison shows slides, shapes, text, tables and package changes. Package-part hashes expose additional binary or structural changes. Browser previews show up to 100 extracted text changes and are intended for review. Download the original package for full Office layout fidelity.

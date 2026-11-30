@@ -12,6 +12,14 @@ class Repository(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
+class Stash(models.Model):
+    repository = models.ForeignKey(Repository, on_delete=models.CASCADE)
+    branch_name = models.TextField()
+    base_files = models.JSONField()
+    working_files = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
 class TrackedFile(models.Model):
     repository = models.ForeignKey(Repository, on_delete=models.PROTECT)
     file_path = models.TextField()

@@ -1,4 +1,5 @@
 import re
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -40,9 +41,15 @@ def hashes(commit):
 
 
 def materialize(repo, before, after):
-    root = Path(repo.root_path)
     if service.scan(repo):
         raise ValueError("Commit working changes before updating the branch.")
+    with update_documents(repo, before, after):
+        pass
+
+
+@contextmanager
+def update_documents(repo, before, after):
+    root = Path(repo.root_path)
     changed = []
     try:
         for name in sorted(before.keys() | after.keys()):
@@ -50,6 +57,7 @@ def materialize(repo, before, after):
             if old != new:
                 replace_document(root, name, old, new)
                 changed.append((name, old, new))
+        yield
     except Exception:
         for name, old, new in reversed(changed):
             replace_document(root, name, new, old)

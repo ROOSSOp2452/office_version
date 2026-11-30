@@ -2,7 +2,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
-from . import branches, graph_sync, service, session, storage
+from . import branches, graph_sync, service, session, storage, working_copy
 from .models import Branch, Commit
 from .office_diff import compare_file
 
@@ -191,13 +191,7 @@ class DesktopActions:
             ):
                 return
 
-            def work():
-                branches.materialize(repo, branches.hashes(head), branches.hashes(head.parent_commit))
-                service.record(
-                    repo,
-                    "Revert " + head.commit_message[:230],
-                    expected_files=branches.hashes(head.parent_commit),
-                )
+            work = lambda: working_copy.revert(repo, head.pk)
 
         else:
             if action == "Switch":
