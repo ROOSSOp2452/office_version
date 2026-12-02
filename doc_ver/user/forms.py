@@ -1,3 +1,4 @@
+from .models import Organization
 import re
 from django import forms
 from django.contrib.auth.forms import UserCreationForm
@@ -40,7 +41,7 @@ class Register(Contacts, UserCreationForm):
         name = self.cleaned_data["username"]
         if "@" in name or re.fullmatch(r"[+0-9()-]+", name):
             raise ValidationError("Choose a username distinct from an email or mobile number.")
-        if Account.objects.filter(username__iexact=name).exists():
+        if Account.objects.filter(username__iexact=name).exists() or Organization.objects.filter(slug__iexact=name).exists():
             raise ValidationError("This username is already registered.")
         return name
 
@@ -53,7 +54,7 @@ class Profile(forms.ModelForm):
 
     def clean_username(self):
         name = self.cleaned_data["username"]
-        if "@" in name or re.fullmatch(r"[+0-9()-]+", name) or Account.objects.filter(
+        if Organization.objects.filter(slug__iexact=name).exists() or "@" in name or re.fullmatch(r"[+0-9()-]+", name) or Account.objects.filter(
                 username__iexact=name).exclude(pk=self.instance.pk).exists():
             raise ValidationError("Choose a unique username distinct from an email or number.")
         return name
@@ -79,6 +80,15 @@ class Login(forms.Form):
 
 
 class RepositoryForm(forms.Form):
+    organization = forms.ModelChoiceField(queryset=Organization.objects.none(), required=False, empty_label="Personal account", label="Repository owner")
+    visibility = forms.ChoiceField(choices=[("", "Use public checkbox"), ("private", "Private"), ("public", "Public"), ("internal", "Internal (organization only)")], required=False)
+
+    def __init__(self, *args, account=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if account:
+            from .permissions import can_create
+            self.fields["organization"].queryset = Organization.objects.filter(pk__in=[o.pk for o in Organization.objects.filter(memberships__account=account) if can_create(account, o)])
+
     name = forms.CharField(max_length=100)
     description = forms.CharField(max_length=2000, required=False, widget=forms.Textarea(attrs={"rows": 3}))
     public = forms.BooleanField(required=False, label="Public repository")

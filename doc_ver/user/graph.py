@@ -7,9 +7,9 @@ from pathlib import PureWindowsPath
 import re
 
 from django.conf import settings
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ValidationError, PermissionDenied
 from django.db import transaction
-from django.http import JsonResponse
+from django.http import JsonResponse, Http404
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
@@ -171,7 +171,9 @@ def validate_node(key, value, known, objects):
             raise ValueError("Invalid document in commit.")
 
 
-def push(account, repo, graph, body):
+def push(account, repo, graph, body, review=None):
+    from .permissions import check_branch
+    check_branch(account, repo, body.get("branch", ""), "merge" if review else "push", review)
     refs, nodes = graph.refs, graph.nodes
     if not isinstance(body.get("nodes"),dict) or not isinstance(body.get("objects"),dict):
         raise ValueError("Supply commit and document mappings.")
@@ -239,7 +241,7 @@ def push(account, repo, graph, body):
     usage = extra_usage(repo, nodes)
     if service.bytes_used(existing) + sum(usage.values()) > settings.REPOSITORY_BYTES:
         raise ValidationError("Repository storage limit exceeded.")
-    if service.owner_bytes(repo.owner, repo, usage) > settings.ACCOUNT_BYTES:
+    if service.owner_bytes(repo.organization or repo.owner, repo, usage) > (repo.organization.storage_limit if repo.organization_id else settings.ACCOUNT_BYTES):
         raise ValidationError("Account storage limit exceeded.")
     if any(
         service.bytes_used(existing.filter(file__file_path=p)) + size > settings.DOCUMENT_BYTES
@@ -262,18 +264,18 @@ def endpoint(request, pk=None):
     try:
         if pk is None:
             if request.method != "POST":
-                return JsonResponse(
-                    {"repositories": list(service.visible(account).values("pk", "name", "public"))}
-                )
-            form = RepositoryForm(request.POST)
+                from .collaboration_views import desktop_listing
+                return JsonResponse(desktop_listing(account))
+            form = RepositoryForm(request.POST, account=account)
             if not form.is_valid():
                 raise ValueError(form.errors.as_text())
             root = None
             if request.POST.get("publish_key"):
                 from uuid import UUID
 
-                root = f"remote/{account.pk}/{UUID(request.POST['publish_key']).hex}"
-                previous = account.repositories.filter(root_path=root).first()
+                org = form.cleaned_data.get("organization")
+                root = f"remote/{account.pk}/{org.pk if org else 'personal'}/{UUID(request.POST['publish_key']).hex}"
+                previous = service.visible(account).filter(root_path=root).first()
                 if previous:
                     return JsonResponse({"repository": previous.pk})
             repo = service.save_repository(account, form.cleaned_data, root_path=root)
@@ -281,6 +283,7 @@ def endpoint(request, pk=None):
         repo = service.lock_owner(
             service.access(account, pk, "write" if request.method == "POST" else "read")
         )
+        service.access(account, pk, "write" if request.method == "POST" else "read")
         graph = reconcile(repo)
         if request.method == "POST":
             limit = 34 * 1024**2
@@ -292,6 +295,8 @@ def endpoint(request, pk=None):
                 raise ValueError("Supply a JSON object.")
             if payload.get("operation") in ("rename", "delete"):
                 source = payload["branch"]
+                from .permissions import check_branch
+                check_branch(account, repo, source, "delete")
                 if source == "main" or source not in graph.refs or graph.refs[source] != payload["base"]:
                     raise service.Conflict(
                         "The default branch is protected or the branch head has changed."
@@ -305,6 +310,7 @@ def endpoint(request, pk=None):
                         or target.endswith("/")
                     ):
                         raise ValueError("Invalid or existing target branch.")
+                    check_branch(account, repo, target)
                     graph.refs[target] = graph.refs[source]
                 del graph.refs[source]
                 graph.save(update_fields=["refs"])
@@ -319,6 +325,9 @@ def endpoint(request, pk=None):
             obj = get_object_or_404(GraphObject, repository=repo, digest=digest)
             return HttpResponse(object_store.read(obj), content_type="application/octet-stream")
         return JsonResponse({"refs": graph.refs, "nodes": graph.nodes})
+    except (PermissionDenied, Http404) as error:
+        transaction.set_rollback(True)
+        return JsonResponse({"error": "Repository unavailable or operation forbidden."}, status=404 if isinstance(error, Http404) else 403)
     except (ValueError, KeyError, TypeError, ValidationError) as error:
         transaction.set_rollback(True)
         return JsonResponse(

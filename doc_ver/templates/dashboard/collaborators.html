@@ -1,0 +1,15 @@
+{% extends 'dashboard/base.html' %}{% block content %}
+
+<p><a href="{% url 'repository' repo.pk %}">{{ repo.namespace }}/{{ repo.name }}</a></p>
+
+<section><h2>Collaborators</h2>{% for member in collaborators %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="collaborator.save"><input type="hidden" name="account" value="{{ member.account_id }}"><label>{{ member.account.username }} <select name="role">{% for value,label in repo_roles %}<option value="{{ value }}" {% if value == member.role %}selected{% endif %}>{{ label }}</option>{% endfor %}<option value="">Remove direct access</option></select></label><button>Save</button></form>{% empty %}<p>No direct collaborators.</p>{% endfor %}<h3>Invite collaborator</h3><form method="post">{% csrf_token %}<input type="hidden" name="action" value="invitation.create"><label>Username or email <input name="identifier" required maxlength="254"></label><label>Role <select name="role">{% for value,label in repo_roles %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label><button>Send invitation</button></form>{% include 'dashboard/invitation_list.html' with invitation_kind='repository' %}</section>
+
+{% if repo.organization_id %}<section><h2>Team access</h2>{% for grant in grants %}<p>{{ grant.team.name }} · {{ grant.role }}</p>{% endfor %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="team.access"><label>Team <select name="team">{% for team in teams %}<option value="{{ team.pk }}">{{ team.name }}</option>{% endfor %}</select></label><label>Role <select name="role">{% for value,label in repo_roles %}<option value="{{ value }}">{{ label }}</option>{% endfor %}<option value="">Remove team access</option></select></label><button>Save team access</button></form></section>{% endif %}
+
+<section><h2>Branch protection</h2>{% for item in rules %}<p>{{ item.rule.pattern }} · {{ item.rule.minimum_approvals }} approvals required</p><form method="post">{% csrf_token %}<input type="hidden" name="action" value="protection.delete"><input type="hidden" name="rule" value="{{ item.rule.pk }}"><button>Remove rule</button></form><form method="post">{% csrf_token %}<input type="hidden" name="action" value="protection.save"><input type="hidden" name="rule" value="{{ item.rule.pk }}">{{ item.form.as_p }}<button>Update rule</button></form>{% endfor %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="protection.save">{{ protection_form.as_p }}<button>Add protection rule</button></form></section>
+
+<section><h2>Transfer repository</h2><p>The destination owner must accept. Document history is retained. Team grants are removed on transfer.</p><form method="post">{% csrf_token %}<input type="hidden" name="action" value="repository.transfer"><label>Destination username or organization slug <input name="destination" required></label><label><input type="checkbox" name="organization"> Organization destination</label><button>Request transfer</button></form></section>
+
+{% endblock %}
+
+

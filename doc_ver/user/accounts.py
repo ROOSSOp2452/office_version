@@ -102,6 +102,10 @@ def revoke(account):
 @transaction.atomic
 def suspend(actor, permanent):
     account = Account.objects.select_for_update().get(pk=actor.pk, status=Account.State.ACTIVE)
+    from .models import Organization
+    for org in Organization.objects.select_for_update().filter(memberships__account=account, memberships__role="owner"):
+        if not org.memberships.filter(role="owner").exclude(account=account).exists():
+            raise ValidationError("Transfer organization ownership before deactivating or deleting your account.")
     account.status = Account.State.PENDING if permanent else Account.State.DEACTIVATED
     account.save(update_fields=["status"])
     if permanent:

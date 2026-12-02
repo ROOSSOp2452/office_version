@@ -12,14 +12,17 @@ Class-based views
     2. Add a URL to urlpatterns:  path('', Home.as_view(), name='home')
 Including another URLconf
     1. Import the include() function: from django.urls import include, path
+from user.collaboration_views import namespace_repository
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 
 from django.contrib import admin
 from django.urls import include, path
+from user.collaboration_views import namespace_repository
 
 urlpatterns = [
     path("", include("website.urls")),
     path("", include("user.urls")),
     path("admin/", admin.site.urls),
+    path("<str:namespace>/<str:name>/", namespace_repository, name="namespaced_repository"),
 ]

@@ -13,51 +13,72 @@ from .packages import validate_package
 
 
 def can_write(account, repo):
-    return account.is_authenticated and (account.pk == repo.owner_id or
-        repo.collaborator_set.filter(account=account, role="write").exists())
+    from .permissions import allows
+    return allows(account, repo, "write")
 
 
 def visible(account):
-    if not account.is_authenticated:
-        return ManagedRepository.objects.filter(public=True)
-    return ManagedRepository.objects.filter(Q(owner=account) | Q(public=True) |
-        Q(collaborator__account=account)).distinct()
+    from .permissions import visible as permitted
+    return permitted(account)
 
 
 def access(account, pk, role="read"):
+    from .permissions import require
     repo = get_object_or_404(visible(account), pk=pk)
-    if role == "read" or repo.owner_id == account.pk:
-        return repo
-    if role == "write" and can_write(account, repo):
-        return repo
-    raise PermissionDenied
+    require(account, repo, "admin" if role == "owner" else role)
+    return repo
 
 
 def lock_owner(repo):
-    Account.objects.select_for_update().get(pk=repo.owner_id)
+    from .models import Organization
+    if repo.organization_id:
+        Organization.objects.select_for_update().get(pk=repo.organization_id)
+    else:
+        Account.objects.select_for_update().get(pk=repo.owner_id)
     return ManagedRepository.objects.select_for_update().get(pk=repo.pk)
 
 
-def record(account, repo, action):
+def record(account, repo, action, previous=None, updated=None):
     Activity.objects.create(actor=account, repository=repo, action=action)
+    from .models import AuditLog
+    AuditLog.objects.create(actor=account, repository=repo, organization_id=repo.organization_id,
+                           action=action, resource=f"repository:{repo.pk}", previous=previous or {}, updated=updated or {})
 
 
 @transaction.atomic
 def save_repository(account, fields, pk=None, root_path=None):
+    from .models import Organization
+    from .permissions import can_create
     Account.objects.select_for_update().get(pk=account.pk, status=Account.State.ACTIVE)
     if pk:
-        repo = access(account, pk, "owner")
+        repo = lock_owner(access(account, pk, "maintain"))
+        scope = ManagedRepository.objects.filter(organization_id=repo.organization_id, owner_id=repo.owner_id)
     else:
-        if account.repositories.count() >= settings.REPOSITORY_LIMIT:
+        org = fields.get("organization")
+        if org:
+            org = Organization.objects.select_for_update().get(pk=getattr(org, "pk", org))
+            if not can_create(account, org):
+                raise PermissionDenied
+            scope, limit = org.repositories, org.repository_limit
+        else:
+            scope, limit = account.repositories, settings.REPOSITORY_LIMIT
+        if scope.count() >= limit:
             raise ValidationError("Repository limit reached.")
-        repo = ManagedRepository(owner=account, root_path=root_path or "remote/" + uuid.uuid4().hex)
+        repo = ManagedRepository(owner=None if org else account, organization=org, created_by=account,
+            root_path=root_path or "remote/" + uuid.uuid4().hex)
+    previous = {"name": repo.name, "visibility": repo.visibility, "description": repo.description} if pk else {}
     repo.name_key = fields["name"].casefold()
-    if account.repositories.filter(name_key=repo.name_key).exclude(pk=pk).exists():
-        raise ValidationError("You already have a repository with this name.")
-    repo.name, repo.description, repo.public = fields["name"], fields["description"], fields["public"]
+    if scope.filter(name_key=repo.name_key).exclude(pk=pk).exists():
+        raise ValidationError("This owner already has a repository with this name.")
+    visibility = fields.get("visibility") or ("public" if fields.get("public") else "private")
+    if visibility not in ("private", "public", "internal") or (visibility == "internal" and not repo.organization_id):
+        raise ValidationError("Internal visibility requires an organization.")
+    if pk and visibility != repo.visibility:
+        access(account, pk, "admin")
+    repo.name, repo.description = fields["name"], fields.get("description", "")
+    repo.visibility, repo.public = visibility, visibility == "public"
     repo.save()
-    if not pk:
-        record(account, repo, "Created repository")
+    record(account, repo, "Updated repository" if pk else "Created repository", previous, {"name": repo.name, "visibility": repo.visibility, "description": repo.description})
     return repo
 
 
@@ -101,8 +122,13 @@ def owner_bytes(owner, current=None, current_extra=None):
     from .graph import extra_usage
     from .models import RepositoryGraph
 
-    graphs = RepositoryGraph.objects.filter(repository__owner=owner)
-    total = bytes_used(owner_versions(owner))
+    from .models import Organization
+    if isinstance(owner, Organization):
+        graphs = RepositoryGraph.objects.filter(repository__organization=owner)
+        total = bytes_used(Version.objects.filter(file__repository__managedrepository__organization=owner))
+    else:
+        graphs = RepositoryGraph.objects.filter(repository__owner=owner)
+        total = bytes_used(owner_versions(owner))
     if current is not None:
         graphs = graphs.exclude(repository=current)
         total += sum(current_extra.values())
@@ -121,6 +147,9 @@ def commit(account, pk, name, data, message, base=None, action=None, update_grap
     access(account, pk, "write")
     if not Account.objects.filter(pk=account.pk, status=Account.State.ACTIVE, is_active=True).exists():
         raise PermissionDenied
+    if update_graph:
+        from .permissions import check_branch
+        check_branch(account, repo, repo.default_branch)
     validate_package(name, data)
     if len(message) > 240:
         raise ValidationError("Use a commit message of at most 240 characters.")
@@ -138,7 +167,7 @@ def commit(account, pk, name, data, message, base=None, action=None, update_grap
     for used, limit, label in (
         (bytes_used(history) + extra.get(name.casefold(), 0), settings.DOCUMENT_BYTES, "Document"),
         (bytes_used(repo_versions(repo)) + sum(extra.values()), settings.REPOSITORY_BYTES, "Repository"),
-        (owner_bytes(repo.owner, repo, extra), settings.ACCOUNT_BYTES, "Account"),
+        (owner_bytes(repo.organization or repo.owner, repo, extra), repo.organization.storage_limit if repo.organization_id else settings.ACCOUNT_BYTES, "Organization" if repo.organization_id else "Account"),
     ):
         if used + size > limit:
             raise ValidationError(f"{label} storage limit exceeded.")
@@ -160,6 +189,9 @@ def commit(account, pk, name, data, message, base=None, action=None, update_grap
 @transaction.atomic
 def remove_working_file(account, pk, name, base, update_graph=True):
     repo = lock_owner(access(account, pk, "write"))
+    if update_graph:
+        from .permissions import check_branch
+        check_branch(account, repo, repo.default_branch)
     file = TrackedFile.objects.filter(repository=repo, file_path=name.casefold()).first()
     if not file or file.status == "Deleted":
         return

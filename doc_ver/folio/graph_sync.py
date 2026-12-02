@@ -141,12 +141,14 @@ def fetch(repo, remote):
     return graph, known
 
 
-def publish(repo, server, description, public):
+def publish(repo, server, description, public, organization=None):
     if not repo.remote_url:
         from uuid import NAMESPACE_URL, uuid5
 
         publish_key = uuid5(NAMESPACE_URL, f"{repo.root_path}/{repo.pk}/{repo.created_at.isoformat()}")
         fields = {"name": repo.name, "description": description, "publish_key": str(publish_key)}
+        if organization:
+            fields["organization"] = organization
         if public:
             fields["public"] = "on"
         req = Request(
@@ -237,3 +239,10 @@ def clone(folder, url):
             else:
                 branches.create(repo, name, commit)
         return repo
+
+
+def collaboration_listing(server):
+    server = __import__("folio.session", fromlist=["origin"]).origin(server)
+    request = Request(server + "/api/collaboration/", headers={"Authorization": "Bearer " + access(server)})
+    with build_opener(NoRedirect()).open(request, timeout=30) as response:
+        return json.load(response)

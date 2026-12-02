@@ -1,16 +1,19 @@
 """Unified desktop diff for the semantic changes recorded by Folio."""
 
-from PySide6.QtCore import QAbstractTableModel, Qt
+from PySide6.QtCore import QAbstractTableModel, Qt, Signal
 from PySide6.QtGui import QColor
 
 
 class DiffTable(QAbstractTableModel):
+    lineToggled = Signal(object, bool)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.rows = []
         self.lines = []
+        self.checked = None
 
-    def show_rows(self, rows):
+    def show_rows(self, rows, checked=None):
         lines = []
         for source, (action, kind, location, original, revised) in enumerate(rows):
             old, arrow, new = location.partition(" → ")
@@ -24,6 +27,7 @@ class DiffTable(QAbstractTableModel):
                 lines.append((source, "", new if numbered and new.isdecimal() else "", "+", revised))
         self.beginResetModel()
         self.rows = rows
+        self.checked = checked
         self.lines = lines
         self.endResetModel()
 
@@ -33,14 +37,36 @@ class DiffTable(QAbstractTableModel):
     def columnCount(self, parent=None):
         return 4
 
+    def checkable(self, index):
+        if self.checked is None or not index.isValid() or index.column() != 0:
+            return False
+        source, _, _, marker, _ = self.lines[index.row()]
+        action, kind, *_ = self.rows[source]
+        return kind == "Line" and (marker == "+" or action == "Deleted")
+
+    def flags(self, index):
+        flags = super().flags(index)
+        return flags | Qt.ItemFlag.ItemIsUserCheckable if self.checkable(index) else flags
+
+    def setData(self, index, value, role):
+        if role != Qt.ItemDataRole.CheckStateRole or not self.checkable(index):
+            return False
+        row = self.rows[self.lines[index.row()][0]]
+        self.lineToggled.emit(tuple(row), Qt.CheckState(value) == Qt.CheckState.Checked)
+        return True
+
     def data(self, index, role):
         if not index.isValid():
             return
         source, old, new, marker, content = self.lines[index.row()]
         col = index.column()
+        if role == Qt.ItemDataRole.CheckStateRole and self.checkable(index):
+            return Qt.CheckState.Checked if tuple(self.rows[source]) in self.checked else Qt.CheckState.Unchecked
         if role == Qt.ItemDataRole.DisplayRole:
             return (old, new, marker, content)[col]
         if role == Qt.ItemDataRole.ToolTipRole:
+            if self.checkable(index):
+                return "Include this text change in the commit. Select the file to include all document changes."
             action, kind, location, *_ = self.rows[source]
             return f"{action} · {kind} {location}"
         if role == Qt.ItemDataRole.TextAlignmentRole:

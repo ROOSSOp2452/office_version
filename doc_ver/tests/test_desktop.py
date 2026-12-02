@@ -13,6 +13,29 @@ from folio.window import Window
 
 
 class Desktop(unittest.TestCase):
+    def test_checking_a_line_updates_file_selection(self):
+        from PySide6.QtCore import Qt
+        from folio.window import Comparison
+
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        app = QApplication.instance() or QApplication([])
+        view = Comparison(staging=True)
+        changes = [["Modified", "Line", "1 → 1", "a", "A"],
+                   ["Modified", "Line", "2 → 2", "b", "B"],
+                   ["Added", "Paragraph formatting", "1", "", "rPr"]]
+        view.display([dict(file_path="Draft.docx", previous_path="", status="Modified", pending=changes)])
+        self.assertEqual(view.model.rowCount(), 4)
+        role = Qt.ItemDataRole.CheckStateRole
+        self.assertTrue(view.model.setData(view.model.index(1, 0), Qt.CheckState.Unchecked, role))
+        self.assertEqual(view.partial, {"Draft.docx": {tuple(changes[1])}})
+        self.assertEqual(view.files.item(0).checkState(), Qt.CheckState.PartiallyChecked)
+        view.formatting.setChecked(True)
+        self.assertEqual(view.model.rowCount(), 6)
+        view.files.item(0).setCheckState(Qt.CheckState.Checked)
+        self.assertFalse(view.partial)
+        self.assertEqual(view.model.data(view.model.index(1, 0), role), Qt.CheckState.Checked)
+        view.close()
+
     def test_unified_diff_preserves_blank_lines_and_office_locations(self):
         from PySide6.QtCore import Qt
         from folio.diff_table import DiffTable
@@ -36,7 +59,7 @@ class Desktop(unittest.TestCase):
         ])
         self.assertEqual([line[0] for line in model.lines], [0, 1, 1, 2, 2])
 
-    def test_account_toolbar_sign_in_restart_and_sign_out(self):
+    def test_account_settings_sign_in_restart_and_sign_out(self):
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         app = QApplication.instance() or QApplication([])
         call_command("migrate", verbosity=0)
@@ -47,31 +70,28 @@ class Desktop(unittest.TestCase):
         with TemporaryDirectory() as temp:
             prefs = QSettings(str(Path(temp) / "prefs.ini"), QSettings.Format.IniFormat)
             with patch("folio.window.QSettings", return_value=prefs), patch.object(Window, "run_job", run_job), \
-                 patch("folio.actions.QInputDialog.getText", return_value=("https://folio.test", True)), \
-                 patch("folio.actions.QInputDialog.getItem", side_effect=[("Sign in", True), ("Sign out", True)]), \
-                 patch("folio.actions.session.login", return_value={"username": "writer"}), \
+                 patch("folio.actions.QDialog.exec", return_value=1), \
+                 patch("folio.actions.session.login", return_value={"username": "writer", "email": "w@example.com"}), \
                  patch("folio.actions.session.credentials") as vault, patch("folio.actions.session.logout", return_value=None):
                 window = Window()
                 try:
-                    self.assertEqual(window.account_button.value.text(), "Signed out")
+                    self.assertEqual(window.email, "")
                     window.show()
                     window.showMinimized()
                     with patch.object(window, "activateWindow") as activate:
-                        window.account_button.click()
+                        window.account_settings()
                         activate.assert_called_once_with()
                     self.assertFalse(window.isMinimized())
                     app.processEvents()
-                    self.assertEqual(window.account_button.value.text(), "writer")
-                    label = window.account_button.value
-                    self.assertGreaterEqual(label.width(), label.sizeHint().width())
+                    self.assertEqual(window.email, "w@example.com")
                 finally:
                     window.close()
                 vault.return_value.get_password.return_value = "saved-refresh"
                 window = Window()
                 try:
-                    self.assertEqual(window.account_button.value.text(), "writer")
-                    window.account_button.click()
-                    self.assertEqual(window.account_button.value.text(), "Signed out")
+                    self.assertEqual(window.email, "w@example.com")
+                    window.account_settings()
+                    self.assertEqual(window.email, "")
                     self.assertFalse(prefs.contains("username"))
                 finally:
                     window.close()
@@ -82,12 +102,12 @@ class Desktop(unittest.TestCase):
         with patch.object(session, "credentials") as vault, patch.object(session, "exchange") as exchange:
             vault.return_value.get_password.return_value = "saved-refresh"
             exchange.return_value = {"username": "writer"}
-            self.assertEqual(session.saved_username("https://folio.test", ""), "writer")
+            self.assertEqual(session.saved_identity("https://folio.test", "", ""), {"username": "writer"})
             exchange.assert_called_once_with("https://folio.test", {
                 "grant_type": "refresh_token", "refresh_token": "saved-refresh",
             })
             vault.return_value.get_password.return_value = None
-            self.assertEqual(session.saved_username("https://folio.test", "writer"), "")
+            self.assertEqual(session.saved_identity("https://folio.test", "writer", ""), {})
 
     def test_external_edit_commit_compare_restore(self):
         os.environ["QT_QPA_PLATFORM"] = "offscreen"

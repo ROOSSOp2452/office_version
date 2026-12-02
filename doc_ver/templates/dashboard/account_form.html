@@ -1,16 +1,16 @@
-{% extends 'dashboard/account_base.html' %}{% load static %}
-{% block card %}
-        <form method="post">
-            {% csrf_token %}
-            {% include "dashboard/account_fields.html" %}
-            {% if not registering %}
-            <div class="options">
-                <label class="remember"><input type="checkbox" name="remember" value="1"{% if request.POST.remember %} checked{% endif %}>Remember me</label>
-                <a href="{% url 'password_reset' %}">Forgot password?</a>
-            </div>
-            {% endif %}
-            <button type="submit">{{ title }}</button>
-        </form>
-        {% if not registering %}<p><a href="{% url 'desktop_download' %}">Download Desktop Application</a></p><p class="help">Folio History 1.1.0 for Windows 10 and 11 (64-bit). <a href="{% url 'landing' %}">Features and installation instructions</a></p>{% endif %}
-{% endblock %}
-{% block scripts %}{% if registering %}<script src="{% static 'user/forms.js' %}"></script>{% endif %}{% endblock %}
+{% extends 'dashboard/account_base.html' %}{% load static %}
+{% block card %}
+        <form method="post">
+            {% csrf_token %}
+            {% include "dashboard/account_fields.html" %}
+            {% if not registering %}
+            <div class="options">
+                <label class="remember"><input type="checkbox" name="remember" value="1"{% if request.POST.remember %} checked{% endif %}>Remember me</label>
+                <a href="{% url 'password_reset' %}">Forgot password?</a>
+            </div>
+            {% endif %}
+            <button type="submit">{{ title }}</button>
+        </form>
+        {% if not registering %}<p><a href="{% url 'desktop_download' %}">Download Desktop Application</a></p><p class="help">Folio History 1.1.0 for Windows 10 and 11 (64-bit). <a href="{% url 'landing' %}">Features and installation instructions</a></p>{% endif %}
+{% endblock %}
+{% block scripts %}{% if registering %}<script src="{% static 'user/forms.js' %}"></script>{% endif %}{% endblock %}

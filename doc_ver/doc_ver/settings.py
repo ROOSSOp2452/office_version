@@ -86,6 +86,7 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
+                "user.context_processors.collaboration_navigation",
             ],
         },
     },
@@ -197,3 +198,8 @@ if os.getenv("FOLIO_GRAPH_STORAGE_DIR"):
         GRAPH_STORAGE_ALIAS: {"BACKEND": "django.core.files.storage.FileSystemStorage",
                               "OPTIONS": {"location": os.environ["FOLIO_GRAPH_STORAGE_DIR"]}},
     }
+
+# Defaults copied to new organizations; existing quotas remain administrator configurable.
+ORGANIZATION_REPOSITORY_LIMIT = int(os.getenv("FOLIO_ORG_REPOSITORY_LIMIT", "100"))
+ORGANIZATION_MEMBER_LIMIT = int(os.getenv("FOLIO_ORG_MEMBER_LIMIT", "100"))
+ORGANIZATION_STORAGE_BYTES = int(os.getenv("FOLIO_ORG_STORAGE_BYTES", str(2 * 1024**3)))

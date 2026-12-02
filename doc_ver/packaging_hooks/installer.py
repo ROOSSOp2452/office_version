@@ -25,6 +25,7 @@ def build(root):
                 "/reference:System.IO.Compression.FileSystem.dll",
                 "/reference:System.Windows.Forms.dll",
                 "/resource:" + str(payload) + ",payload",
+                "/resource:" + str(root / "packaging_hooks/Uninstall.ps1") + ",uninstall",
                 "/out:" + str(setup),
                 str(root / "packaging_hooks/Setup.cs"),
             ],

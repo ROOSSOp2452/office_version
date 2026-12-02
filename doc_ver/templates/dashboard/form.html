@@ -1,10 +1,10 @@
-{% extends 'dashboard/base.html' %}{% block content %}
-<section class="narrow">{% if note %}<p>{{ note }}</p>{% endif %}
-{% if validlink == False %}<p>This reset link has expired or has already been used.</p><a href="{% url 'password_reset' %}">Request a new link</a>
-{% else %}<form method="post">{% csrf_token %}{{ form.as_p }}<button class="primary">{{ title }}</button></form>{% endif %}
-</section>
-{% if repo %}<section><h2>Collaborators</h2>{% for m in members %}<p>{{ m.account.username }} Â· {{ m.get_role_display }}</p>{% endfor %}
-<form method="post" action="{% url 'member' repo.pk %}">{% csrf_token %}{{ member_form.as_p }}<button>Update access</button></form></section>
-<section><h2>Delete repository</h2><details><summary>Review permanent deletion</summary><p>All documents and version history in {{ repo.name }} will be permanently deleted.</p>
-<form method="post" action="{% url 'repo_delete' repo.pk %}">{% csrf_token %}<button>Confirm deletion</button></form></details></section>{% endif %}
-{% endblock %}
+{% extends 'dashboard/base.html' %}{% block content %}
+<section class="narrow">{% if note %}<p>{{ note }}</p>{% endif %}
+{% if validlink == False %}<p>This reset link has expired or has already been used.</p><a href="{% url 'password_reset' %}">Request a new link</a>
+{% else %}<form method="post">{% csrf_token %}{{ form.as_p }}<button class="primary">{{ title }}</button></form>{% endif %}
+</section>
+{% if repo and can_admin %}<section><h2>Collaborators</h2><p><a href="{% url 'repo_collaboration' repo.pk %}">Collaborators and Teams, branch protection and transfers</a></p>{% for m in members %}<p>{{ m.account.username }} Â· {{ m.get_role_display }}</p>{% endfor %}
+<form method="post" action="{% url 'member' repo.pk %}">{% csrf_token %}{{ member_form.as_p }}<button>Update access</button></form></section>
+<section><h2>Delete repository</h2><details><summary>Review permanent deletion</summary><p>All documents and version history in {{ repo.name }} will be permanently deleted.</p>
+<form method="post" action="{% url 'repo_delete' repo.pk %}">{% csrf_token %}<button>Confirm deletion</button></form></details></section>{% endif %}
+{% endblock %}

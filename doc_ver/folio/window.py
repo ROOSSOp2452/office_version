@@ -37,6 +37,7 @@ class Comparison(QWidget):
     def __init__(self, staging=False):
         super().__init__()
         self.staging = staging
+        self.partial = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -72,16 +73,49 @@ class Comparison(QWidget):
         if not staging:
             layout.addWidget(self.files, 1)
         layout.addWidget(self.summary)
+        self.formatting = QCheckBox("Show formatting and package details")
+        self.formatting.toggled.connect(lambda: self.select(self.files.currentRow()))
+        layout.addWidget(self.formatting)
         layout.addWidget(self.grid, 3)
         self.rows = []
         self.files.currentRowChanged.connect(self.select)
+        self.model.lineToggled.connect(self.toggle_line)
+        if staging:
+            self.files.itemChanged.connect(self.file_checked)
+
+    def file_checked(self, item):
+        index = self.files.row(item)
+        if index >= 0 and item.checkState() != Qt.CheckState.PartiallyChecked:
+            self.partial.pop(self.rows[index]["file_path"], None)
+            if index == self.files.currentRow():
+                self.select(index)
+
+    def toggle_line(self, line, included):
+        index = self.files.currentRow()
+        row = self.rows[index]
+        item = self.files.item(index)
+        choices = set(self.model.checked)
+        (choices.add if included else choices.discard)(line)
+        path = row["file_path"]
+        if choices:
+            self.partial[path] = choices
+            item.setCheckState(Qt.CheckState.PartiallyChecked)
+        else:
+            self.partial.pop(path, None)
+            item.setCheckState(Qt.CheckState.Unchecked)
+        self.select(index)
 
     def display(self, rows):
         if rows == self.rows:
             return
         previous = self.files.currentRow()
+        old = {r["file_path"]: r for r in self.rows}
+        previous_partial = set(self.partial)
+        self.partial = {r["file_path"]: self.partial[r["file_path"]] for r in rows
+                        if r["file_path"] in self.partial and r == old.get(r["file_path"])}
         excluded = {r["file_path"] for i, r in enumerate(self.rows)
                     if self.staging and self.files.item(i).checkState() == Qt.CheckState.Unchecked}
+        excluded.update(previous_partial - self.partial.keys())
         self.files.clear()
         self.rows = rows
         for row in rows:
@@ -93,7 +127,8 @@ class Comparison(QWidget):
             self.files.item(self.files.count() - 1).setToolTip(f"{status}: {name}")
             if self.staging:
                 item = self.files.item(self.files.count()-1)
-                item.setCheckState(Qt.CheckState.Unchecked if row["file_path"] in excluded else Qt.CheckState.Checked)
+                state = Qt.CheckState.Unchecked if row["file_path"] in excluded else Qt.CheckState.Checked
+                item.setCheckState(Qt.CheckState.PartiallyChecked if row["file_path"] in self.partial else state)
         if rows:
             self.files.setCurrentRow(min(max(0, previous), len(rows)-1))
         else:
@@ -106,7 +141,20 @@ class Comparison(QWidget):
                              ("No line, table or media differences." if index >= 0 else "No changes"))
         self.summary.setTextFormat(Qt.TextFormat.PlainText)
         self.summary.setText(f"{self.rows[index]['file_path']}    ·    {summary}" if index >= 0 else summary)
-        self.model.show_rows(diff)
+        details = {"Run formatting", "Paragraph formatting", "Text formatting", "Package part", "Section"}
+        self.formatting.setVisible(any(row[1] in details for row in diff))
+        visible = [row for row in diff if row[1] not in details or self.formatting.isChecked()]
+        if self.formatting.isChecked():
+            # Old snapshots also contain locations sorted as strings.
+            visible.sort(key=lambda r: (r[1] in details, r[1] if r[1] in details else "",
+                                        int(r[2]) if r[1] in details and r[2].isdecimal() else 0))
+        checked = None
+        if self.staging and index >= 0 and self.rows[index]["status"] in ("Modified", "Untracked", "Deleted"):
+            path = self.rows[index]["file_path"]
+            if path.lower().endswith(".docx"):
+                full = self.files.item(index).checkState() == Qt.CheckState.Checked
+                checked = self.partial.get(path, {tuple(r) for r in diff if full and r[1] == "Line"})
+        self.model.show_rows(visible, checked)
 
     def detail(self, index):
         source = self.model.lines[index.row()][0]
@@ -136,7 +184,6 @@ class Window(DesktopActions, QMainWindow):
         file_menu.addAction("New repository…", self.create_repo)
         file_menu.addAction("Add local repository…", self.add_repo)
         file_menu.addAction("Clone repository…", self.clone_remote)
-        file_menu.addAction("Account…", self.account)
         file_menu.addSeparator()
         file_menu.addAction("Exit", self.close)
         view = self.menuBar().addMenu("&View")
@@ -147,6 +194,8 @@ class Window(DesktopActions, QMainWindow):
         self.settings_btn = repository.addAction("Repository settings…", self.settings)
         branch = self.menuBar().addMenu("&Branch")
         self.manage_branches = branch.addAction("Manage branches…", self.branch_actions)
+        tools = self.menuBar().addMenu("&Tools")
+        tools.addAction("Settings…", self.account_settings)
         help_menu = self.menuBar().addMenu("&Help")
         help_menu.addAction("About Folio History", lambda: QMessageBox.about(
             self, "About Folio History", "Folio History tracks changes to Word, Excel and PowerPoint documents."))
@@ -171,9 +220,6 @@ class Window(DesktopActions, QMainWindow):
         for control in (self.repo_button, self.branch_button, self.sync_button):
             top.addWidget(control)
         top.addStretch()
-        self.account_button = ToolbarButton("account", "Account", "Signed out")
-        self.account_button.clicked.connect(self.account)
-        top.addWidget(self.account_button)
         layout.addWidget(toolbar)
         self.welcome, welcome_layout = panel()
         welcome_layout.setSpacing(10)
@@ -280,6 +326,7 @@ class Window(DesktopActions, QMainWindow):
         layout.addWidget(self.status)
         self.right.currentIndexChanged.connect(self.fill_versions)
         self.reload_repos(self.prefs.value("repository",0,type=int))
+        self.username = self.email = ""
         server = self.prefs.value("server", "")
         if server:
             self.restore_account(server)
@@ -403,23 +450,26 @@ class Window(DesktopActions, QMainWindow):
         total = files.count()
         checked = sum(files.item(i).checkState() == Qt.CheckState.Checked for i in range(total))
         state = Qt.CheckState.Unchecked
-        if checked:
+        partial = bool(self.working.partial)
+        if checked or partial:
             state = Qt.CheckState.Checked if checked == total else Qt.CheckState.PartiallyChecked
         self.count_label.setTristate(state == Qt.CheckState.PartiallyChecked)
         self.count_label.setCheckState(state)
         self.count_label.setEnabled(bool(total))
         self.count_label.setText(f"{total} changed file" + ("" if total == 1 else "s"))
-        self.commit_btn.setEnabled(bool(checked))
-        self.stash_action.setEnabled(bool(checked))
-        self.discard_action.setEnabled(bool(checked))
+        self.commit_btn.setEnabled(bool(checked) or partial)
+        self.stash_action.setEnabled(bool(checked) and not partial)
+        self.discard_action.setEnabled(bool(checked) and not partial)
 
     def toggle_all_files(self, checked):
         files = self.working.files
         state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
         files.blockSignals(True)
+        self.working.partial.clear()
         for index in range(files.count()):
             files.item(index).setCheckState(state)
         files.blockSignals(False)
+        self.working.select(files.currentRow())
         self.update_selection()
 
     def remote_sync(self):
@@ -535,7 +585,8 @@ class Window(DesktopActions, QMainWindow):
 
     def commit(self):
         repo, msg, expected = self.repo, self.message.text(), service.signature(self.rows)
-        selected = self.selected_paths()
+        selected_lines = {path: set(lines) for path, lines in self.working.partial.items()}
+        selected = self.selected_paths() | selected_lines.keys()
         description = self.description.toPlainText()
         def finished(_):
             self.description.clear()
@@ -543,7 +594,8 @@ class Window(DesktopActions, QMainWindow):
             self.history()
             self.next_scan = 0
         if repo:
-            self.run_job(lambda: service.record(repo,msg,expected,selected=selected,description=description),finished,"Creating commit…")
+            self.run_job(lambda: service.record(repo,msg,expected,selected=selected,description=description,
+                                                selected_lines=selected_lines),finished,"Creating commit…")
 
     def history(self):
         commits = branches.history(service.current_branch(self.repo).head)

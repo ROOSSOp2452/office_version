@@ -113,5 +113,6 @@ def token(request):
             "refresh_token": refresh,
             "expires_in": 900,
             "username": session.account.username,
+            "email": session.account.email,
         }
     )

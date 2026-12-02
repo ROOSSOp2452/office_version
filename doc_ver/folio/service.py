@@ -8,6 +8,7 @@ from django.db import transaction
 
 from . import storage
 from .office_diff import compare_file
+from .line_staging import stage_lines
 from .models import Branch, Commit, CommitFile, DocumentChange, Repository, Snapshot, TrackedFile
 from .monitor import inventory, stable_files
 
@@ -111,7 +112,8 @@ def scan(repo):
 
 
 @transaction.atomic
-def record(repo, message, expected=None, baseline=False, selected=None, description='', merge_parent=None, expected_files=None):
+def record(repo, message, expected=None, baseline=False, selected=None, description='', merge_parent=None,
+           expected_files=None, selected_lines=None):
     if len(message.strip()) > 240 or len(description)>8192:
         raise ValueError("Use up to 240 characters for the summary and 8192 for the description.")
     if not message.strip():
@@ -133,6 +135,9 @@ def record(repo, message, expected=None, baseline=False, selected=None, descript
         raise ValueError("Select at least one reviewed document.")
     selected.update(r["previous_path"] for r in rows if r["file_path"] in selected and r["previous_path"])
     old = manifest(parent)
+    selected_lines = selected_lines or {}
+    if not selected_lines.keys() <= selected:
+        raise ValueError("Select the documents containing the reviewed lines.")
     commit = Commit.objects.create(repository=repo, commit_message=message.strip(), parent_commit=parent, description=description, merge_parent=merge_parent)
     for file in repo.trackedfile_set.all():
         snap = old.get(file.file_path)
@@ -142,6 +147,16 @@ def record(repo, message, expected=None, baseline=False, selected=None, descript
             continue
         if file.status == "Unmodified" and not snap:
             continue
+        if file.file_path in selected_lines:
+            if file.status not in ("Modified", "Untracked", "Deleted") or not file.file_path.lower().endswith(".docx"):
+                raise ValueError("Select the whole file for this type of change.")
+            before = storage.load(snap.content_hash) if snap else None
+            staged = stage_lines(before, file.pending, selected_lines[file.file_path])
+            file.current_hash = storage.store(staged)
+            if file.status == "Deleted":
+                file.status = "Modified"
+            file.pending = compare_file(file.file_path, before, staged)
+            file.save(update_fields=["current_hash"])
         if file.current_hash and (not snap or snap.content_hash != file.current_hash):
             size = len(storage.load(file.current_hash))
             used, total = storage_usage(repo, file.file_path)

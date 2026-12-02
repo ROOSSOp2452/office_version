@@ -90,18 +90,18 @@ def login(server):
     return exchange(server, dict(grant_type="authorization_code", code=code, verifier=verifier))
 
 
-def saved_username(server, username):
+def saved_identity(server, username, email):
     refresh = credentials().get_password("Folio History", server)
     if not refresh:
-        return ""
-    if username:
-        return username
-    # Older installations stored only the refresh token.
+        return {}
+    if username and email:
+        return {"username": username, "email": email}
+    # Older installations did not cache the account email.
     try:
-        return exchange(server, dict(grant_type="refresh_token", refresh_token=refresh))["username"]
+        return exchange(server, dict(grant_type="refresh_token", refresh_token=refresh))
     except HTTPError as error:
         if error.code == 401:
-            return ""
+            return {}
         raise
 
 

@@ -4,7 +4,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ValidationError, PermissionDenied
 from django.db import transaction
 from django.db.models import Count, Sum
 from django.http import FileResponse, Http404
@@ -21,6 +21,7 @@ from .forms import MemberForm, RepositoryForm
 from .models import Account, Collaborator, DesktopToken, RepositoryVisit, Version
 from .packages import diff, text_changes
 from .views import page
+from .permissions import allows, effective_role, check_branch
 
 
 def listing(request):
@@ -28,6 +29,10 @@ def listing(request):
     scope = request.GET.get("scope")
     if scope == "mine":
         repos = repos.filter(owner=request.user) if request.user.is_authenticated else repos.none()
+    if scope == "shared" and request.user.is_authenticated:
+        repos = repos.exclude(owner=request.user)
+    if request.GET.get("organization"):
+        repos = repos.filter(organization_id=request.GET["organization"])
     if scope in ("public", "private"):
         repos = repos.filter(public=scope == "public")
     return render(request, "dashboard/list.html", {"title": "Repositories", "repos": repos.select_related("owner").order_by("name"),
@@ -38,9 +43,11 @@ def listing(request):
 @login_required
 @require_http_methods(["GET", "POST"])
 def configure(request, pk=None):
-    repo = service.access(request.user, pk, "owner") if pk else None
+    repo = service.access(request.user, pk, "maintain") if pk else None
     initial = {f: getattr(repo, f) for f in RepositoryForm.base_fields} if repo else {}
-    form = RepositoryForm(request.POST or None, initial=initial)
+    form = RepositoryForm(request.POST or None, initial=initial, account=request.user)
+    if repo:
+        form.fields.pop("organization")
     if request.method == "POST" and form.is_valid():
         try:
             repo = service.save_repository(request.user, form.cleaned_data, pk)
@@ -48,7 +55,8 @@ def configure(request, pk=None):
         except ValidationError as error:
             form.add_error(None, error)
     return page(request, "Repository settings" if repo else "Create repository", form, repo=repo,
-                members=repo.collaborator_set.select_related("account") if repo else [], member_form=MemberForm())
+                members=repo.collaborator_set.select_related("account") if repo else [], member_form=MemberForm(),
+                can_admin=allows(request.user, repo, "admin") if repo else False)
 
 
 @login_required
@@ -62,10 +70,15 @@ def member(request, pk):
         if account and account.pk != repo.owner_id:
             role = form.cleaned_data["role"]
             if role == "remove":
-                Collaborator.objects.filter(repository=repo, account=account).delete()
+                from .collaboration import collaborator
+                collaborator(request.user, pk, account.pk)
                 DesktopToken.objects.filter(repository=repo, account=account).delete()
             else:
-                Collaborator.objects.update_or_create(repository=repo, account=account, defaults={"role": role})
+                from .collaboration import invite, collaborator
+                if Collaborator.objects.filter(repository=repo, account=account).exists():
+                    collaborator(request.user, pk, account.pk, role)
+                else:
+                    invite(request.user, "repository", pk, account.username, role)
             audit.info("Account %s changed membership for account %s on repository %s", request.user.pk, account.pk, pk)
             return redirect("repo_settings", pk=pk)
     messages.error(request, "Choose a registered collaborator and a valid role.")
@@ -75,7 +88,9 @@ def member(request, pk):
 @login_required
 @require_POST
 def remove(request, pk):
-    service.delete_repository(service.access(request.user, pk, "owner"))
+    repo = service.access(request.user, pk, "admin")
+    service.record(request.user, repo, "Deleted repository")
+    service.delete_repository(repo)
     return redirect("repositories")
 
 
@@ -104,7 +119,9 @@ def detail(request, pk, storage_only=False):
         "branch_storage": branch_storage, "document_count": len(rows) + len(branch_storage),
         "version_count": sum(f.versions for f in rows) + sum(len(revisions[path]) for path, _ in branch_storage),
         "storage": service.usage(sum(f.size for f in rows)+sum(extra.values()), settings.REPOSITORY_BYTES),
-        "can_write": service.can_write(request.user, repo)})
+        "can_write": service.can_write(request.user, repo),
+        "can_manage": allows(request.user, repo, "maintain"),
+        "effective_role": effective_role(request.user, repo)})
 
 
 @login_required
@@ -128,7 +145,9 @@ def history(request, pk, file_id):
     file = get_object_or_404(TrackedFile, repository=repo, pk=file_id)
     versions = Version.objects.filter(file=file).defer("data").select_related("author").order_by("-pk")
     return render(request, "dashboard/history.html", {"title": file.file_name, "repo": repo, "file": file, "versions": versions,
-                  "head": versions.first(), "can_write": service.can_write(request.user, repo)})
+                  "head": versions.first(), "can_write": service.can_write(request.user, repo),
+        "can_manage": allows(request.user, repo, "maintain"),
+        "effective_role": effective_role(request.user, repo)})
 
 
 def download_response(version):
@@ -141,7 +160,7 @@ def version_action(request, pk, version_id, action):
     if action not in ("download", "changes", "restore", "approve", "delete", "merge"):
         raise Http404
     read = action in ("download", "changes")
-    repo = service.access(request.user, pk, "read" if read else "owner" if action == "delete" else "write")
+    repo = service.access(request.user, pk, "read" if read else "maintain" if action == "delete" else "write")
     version = get_object_or_404(service.repo_versions(repo), pk=version_id)
     file_id = version.file_id
     if action == "download":
@@ -156,9 +175,11 @@ def version_action(request, pk, version_id, action):
         from django.http import HttpResponseNotAllowed
         return HttpResponseNotAllowed(["POST"])
     with transaction.atomic():
-        repo = service.lock_owner(service.access(request.user, pk, "owner" if action == "delete" else "write"))
+        repo = service.lock_owner(service.access(request.user, pk, "maintain" if action == "delete" else "write"))
         version = get_object_or_404(service.repo_versions(repo), pk=version_id)
         if action == "delete":
+            if repo.branchprotectionrule_set.exists():
+                raise PermissionDenied("Remove branch protection before permanently purging document history.")
             from .graph import purge_version
             name, digest = version.file.file_name, version.content_hash
             version.delete()

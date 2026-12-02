@@ -2,8 +2,16 @@ from django.contrib.auth import views as auth
 from django.urls import path, reverse_lazy
 from . import copies, api, repo_views as repos, views
 
-from . import desktop_auth, graph, reviews
+from . import desktop_auth, graph, reviews, collaboration_views as collaboration
 urlpatterns = [
+    path("dashboard/collaboration/", collaboration.dashboard, name="collaboration"),
+    path("organizations/<int:org_id>/logo/", collaboration.organization_logo, name="organization_logo"),
+    path("organizations/<int:org_id>/", collaboration.dashboard, name="organization"),
+    path("organizations/<int:org_id>/<str:section>/", collaboration.dashboard, name="organization_section"),
+    path("repositories/<int:repo_id>/collaboration/", collaboration.dashboard, name="repo_collaboration"),
+    path("api/collaboration/", collaboration.api, name="collaboration_api"),
+    path("api/organizations/<int:org_id>/", collaboration.api, name="organization_api"),
+    path("api/repositories/<int:repo_id>/access/", collaboration.api, name="repository_access_api"),
     path("repositories/<int:pk>/branches/", reviews.review, name="branch_review"),
     path("repositories/<int:pk>/preview/<str:key>/", reviews.preview, name="graph_preview"),
     path("api/desktop/repositories/", graph.endpoint),

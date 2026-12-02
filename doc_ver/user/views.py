@@ -146,10 +146,15 @@ def suspend(request, permanent=False):
     form = forms.ConfirmPassword(request.POST or None)
     if request.method == "POST" and form.is_valid():
         if request.user.check_password(form.cleaned_data["password"]):
-            accounts.suspend(request.user, permanent)
-            logout(request)
-            return redirect("login")
-        form.add_error("password", "Incorrect password.")
+            try:
+                accounts.suspend(request.user, permanent)
+            except ValidationError as error:
+                form.add_error(None, error)
+            else:
+                logout(request)
+                return redirect("login")
+        else:
+            form.add_error("password", "Incorrect password.")
     title = "Request permanent deletion" if permanent else "Deactivate account"
     note = ("You have 30 days to sign in and cancel. After that, your account, repositories and files will be permanently deleted."
             if permanent else "All sessions will end. Your data will be available when you next sign in.")

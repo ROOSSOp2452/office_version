@@ -11,7 +11,8 @@ from django.views.decorators.http import require_http_methods
 from folio.graph_format import identity, node, reachable
 from folio.merging import merge_package
 from . import graph, object_store, repositories as service
-from .models import GraphObject, MergeRequest
+from .models import GraphObject, MergeRequest, MergeApproval
+from .permissions import allows
 from .packages import diff, text_changes
 
 
@@ -95,7 +96,8 @@ def merge_plan(repo, g, review):
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
 def review(request, pk):
-    repo = service.access(request.user, pk, "write" if request.method == "POST" else "read")
+    action = request.POST.get("action")
+    repo = service.access(request.user, pk, ("triage" if action in ("approve", "reject") else "write") if request.method == "POST" else "read")
     g = graph.reconcile(service.lock_owner(repo))
     selected = request.GET.get("branch", "main")
     head = g.refs.get(selected)
@@ -117,6 +119,7 @@ def review(request, pk):
         "commits": commits,
         "reviews": repo.mergerequest_set.order_by("-pk"),
         "can_write": service.can_write(request.user, repo),
+        "can_triage": allows(request.user, repo, "triage"),
     }
     try:
         if request.method == "POST":
@@ -125,7 +128,7 @@ def review(request, pk):
                 source, target = request.POST.get("source"), request.POST.get("target")
                 if source == target or not g.refs.get(source) or not g.refs.get(target):
                     raise ValidationError("Choose two existing branches.")
-                MergeRequest.objects.create(
+                item = MergeRequest.objects.create(
                     repository=repo,
                     author=request.user,
                     source=source,
@@ -133,11 +136,30 @@ def review(request, pk):
                     source_head=g.refs[source],
                     target_head=g.refs[target],
                 )
+                from .collaboration import notify
+                from .models import Account
+                for recipient in Account.objects.filter(pk__in=repo.collaborator_set.values("account_id")):
+                    if recipient.pk != request.user.pk:
+                        notify(recipient, f"New merge request in {repo.name}", f"/repositories/{pk}/branches/?review={item.pk}")
+                if repo.owner_id and repo.owner_id != request.user.pk:
+                    notify(repo.owner, f"New merge request in {repo.name}", f"/repositories/{pk}/branches/?review={item.pk}")
+                if repo.organization_id:
+                    direct_ids = repo.collaborator_set.values_list("account_id", flat=True)
+                    for membership in repo.organization.memberships.exclude(account_id=request.user.pk).exclude(account_id__in=direct_ids).select_related("account"):
+                        if allows(membership.account, repo, "read"):
+                            notify(membership.account, f"New merge request in {repo.name}", f"/repositories/{pk}/branches/?review={item.pk}")
+                service.record(request.user, repo, "Opened merge request")
             else:
                 item = get_object_or_404(
                     MergeRequest, pk=request.POST.get("review"), repository=repo, status="Open"
                 )
-                if action == "reject":
+                if action == "approve":
+                    from .permissions import branch_rules
+                    if item.author_id == request.user.pk and any(r.prevent_self_approval for r in branch_rules(repo, item.target)):
+                        raise ValidationError("You cannot approve your own changes.")
+                    MergeApproval.objects.update_or_create(request=item, account=request.user,
+                        defaults={"source_head": item.source_head, "target_head": item.target_head})
+                elif action == "reject":
                     item.status = "Rejected"
                 elif action == "merge":
                     result, conflicts, blobs = merge_plan(repo, g, item)
@@ -188,6 +210,7 @@ def review(request, pk):
                             nodes={key: value},
                             objects=blobs,
                         ),
+                        review=item,
                     )
                     item.status = "Merged"
                 else:

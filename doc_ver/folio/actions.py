@@ -1,53 +1,67 @@
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QInputDialog,
+                               QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout)
 from . import branches, graph_sync, service, session, storage, working_copy
 from .models import Branch, Commit
 from .office_diff import compare_file
 
 
 class DesktopActions:
-    def show_account(self, username):
-        if username:
-            self.prefs.setValue("username", username)
-        else:
-            self.prefs.remove("username")
-        self.account_button.set_value(username or "Signed out")
+    def show_account(self, identity):
+        self.username = identity.get("username", "")
+        self.email = identity.get("email", "")
+        for key, value in (("username", self.username), ("email", self.email)):
+            if value:
+                self.prefs.setValue(key, value)
+            else:
+                self.prefs.remove(key)
 
     def restore_account(self, server):
         username = self.prefs.value("username", "")
-        def restored(name):
-            self.show_account(name)
+        email = self.prefs.value("email", "")
+        def restored(identity):
+            self.show_account(identity)
             self.status.clear()
 
-        self.run_job(lambda: session.saved_username(server, username), restored,
-                     "Checking desktop account…", modal=False)
+        self.run_job(lambda: session.saved_identity(server, username, email), restored,
+                     "Checking desktop account…")
 
-    def account(self):
-        action, ok = QInputDialog.getItem(
-            self, "Desktop account", "Account", ["Sign in", "Sign out"], 0, False
-        )
-        if not ok:
-            return
-        server, ok = QInputDialog.getText(
-            self,
-            action,
-            "Folio server address",
-            text=self.prefs.value("server", "http://127.0.0.1:8000"),
-        )
-        if not ok:
+    def account_settings(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Settings")
+        layout = QVBoxLayout(dialog)
+        form = QFormLayout()
+        layout.addLayout(form)
+        address = QLineEdit(self.prefs.value("server", "http://127.0.0.1:8000"))
+        address.setReadOnly(bool(self.username))
+        form.addRow("Folio server", address)
+        if self.username:
+            email = QLabel(self.email or "Unavailable")
+            email.setTextFormat(Qt.TextFormat.PlainText)
+            email.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            form.addRow("Signed-in email", email)
+        action = "Sign out" if self.username else "Sign in"
+        control = QPushButton(action)
+        control.clicked.connect(dialog.accept)
+        form.addRow("", control)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if not dialog.exec():
             return
         try:
-            server = session.origin(server)
+            server = session.origin(address.text())
         except ValueError as error:
             QMessageBox.warning(self, action, str(error))
             return
 
         def done(result):
             self.prefs.setValue("server", server)
-            self.show_account(result["username"] if result else "")
-            self.status.setText("Signed in as " + result["username"] if result else "Signed out.")
+            self.show_account(result or {})
+            self.status.setText("Signed in." if result else "Signed out.")
             if result:
                 self.bring_to_front()
 
@@ -78,17 +92,41 @@ class DesktopActions:
 
     def graph_sync(self, action=None):
         repo = self.repo
-        options = ["Clone", "Legacy working copy"]
+        options = ["Browse repositories", "Clone", "Legacy working copy"]
         if repo:
             options = (
                 ["Publish repository"] + options
                 if not repo.remote_url
-                else ["Status", "Fetch", "Pull", "Push", "Sync"] + options
+                else ["Status", "Fetch", "Pull", "Push", "Sync", "Repository settings", "Merge requests"] + options
             )
         if not action:
             action, ok = QInputDialog.getItem(self, "Remote repositories", "Operation", options, 0, False)
             if not ok:
                 return
+        if action == "Browse repositories":
+            server = session.origin(self.prefs.value("server", "http://127.0.0.1:8000"))
+            def choose(data):
+                namespaces = ["All accounts"] + sorted({r["namespace"] for r in data["repositories"]} | {o["organization__slug"] for o in data["organizations"]})
+                namespace, ok = QInputDialog.getItem(self, "Account", "Personal or organization account", namespaces, 0, False)
+                if not ok:
+                    return
+                rows = [r for r in data["repositories"] if namespace == "All accounts" or r["namespace"] == namespace]
+                if not rows:
+                    QMessageBox.information(self, "Repositories", "No accessible repositories in this account.")
+                    return
+                labels = [f"{r['namespace']}/{r['name']} ({r['role']}; {r['category']})" for r in rows]
+                label, ok = QInputDialog.getItem(self, "Repositories", "Select repository to clone", labels, 0, False)
+                if ok:
+                    self.clone_remote(server + rows[labels.index(label)]["api_url"])
+            self.run_job(lambda: graph_sync.collaboration_listing(server), choose, "Loading authorized repositories...")
+            return
+        if action in ("Repository settings", "Merge requests"):
+            import webbrowser
+            parts = urlsplit(repo.remote_url)
+            pk = parts.path.rstrip("/").split("/")[-1]
+            suffix = "collaboration" if action == "Repository settings" else "branches"
+            webbrowser.open(f"{parts.scheme}://{parts.netloc}/repositories/{pk}/{suffix}/")
+            return
         if action == "Clone":
             self.clone_remote()
             return
@@ -96,24 +134,19 @@ class DesktopActions:
             self.remote_sync()
             return
         if action == "Publish repository":
-            description, ok = QInputDialog.getText(self, action, "Repository description",text=repo.desktop_description)
-            if not ok:
-                return
-            visibility, ok = QInputDialog.getItem(
-                self, action, "Visibility", ["Private", "Public"], int(repo.publish_public), False
-            )
-            if not ok:
-                return
-            server = session.origin(self.prefs.value("server", "http://127.0.0.1:8000"))
-            work = lambda: graph_sync.publish(repo, server, description, visibility == "Public")
-        else:
-            work = lambda: graph_sync.synchronize(repo, graph_sync.client(repo.remote_url), action)
+            self.publish_to_owner(repo)
+            return
+        work = lambda: graph_sync.synchronize(repo, graph_sync.client(repo.remote_url), action)
 
         def done(message):
             self.history()
             self.status.setText(message)
             self.next_scan = 0
-            QMessageBox.information(self, action, message)
+            if action == "Fetch":
+                self.sync_button.setToolTip(message)
+                self.statusBar().showMessage(message, 8000)
+            else:
+                QMessageBox.information(self, action, message)
 
         self.run_job(work, done, action)
 
@@ -348,3 +381,25 @@ class DesktopActions:
             lambda _: self.reload_repos(repo.pk),
             "Merging branches...",
         )
+
+    def publish_to_owner(self, repo):
+        server = session.origin(self.prefs.value("server", "http://127.0.0.1:8000"))
+        def choose(data):
+            organizations = [o for o in data["organizations"] if o["can_create"]]
+            labels = ["Personal account"] + [o["organization__name"] for o in organizations]
+            label, ok = QInputDialog.getItem(self, "Publish repository", "Repository owner", labels, 0, False)
+            if not ok:
+                return
+            index = labels.index(label)
+            organization = organizations[index - 1]["organization_id"] if index else None
+            description, ok = QInputDialog.getText(self, "Publish repository", "Description", text=repo.desktop_description)
+            if not ok:
+                return
+            visibility, ok = QInputDialog.getItem(self, "Publish repository", "Visibility", ["Private", "Public"], int(repo.publish_public), False)
+            if not ok:
+                return
+            def published(message):
+                self.history()
+                self.status.setText(message)
+            self.run_job(lambda: graph_sync.publish(repo, server, description, visibility == "Public", organization), published, "Publishing repository...")
+        self.run_job(lambda: graph_sync.collaboration_listing(server), choose, "Loading repository owners...")

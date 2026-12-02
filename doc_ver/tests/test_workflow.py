@@ -57,6 +57,19 @@ class Workflow(unittest.TestCase):
         self.assertEqual(service.scan(self.repo), [])
         self.assertEqual(service.initialize(self.root), self.repo)
 
+    def test_partial_word_commit_preserves_unchecked_working_edits(self):
+        working = doc("Edited draft", "Changed too", "One", "Two")
+        self.path.write_bytes(working)
+        rows = service.scan(self.repo)
+        selected = {tuple(r) for r in rows[0]["pending"] if r[4] in {"Edited draft", "Two"}}
+        commit = service.record(self.repo, "Selected lines", service.signature(rows),
+                                selected_lines={self.path.name: selected})
+        blob = storage.load(service.manifest(commit)[self.path.name].content_hash)
+        self.assertEqual([p.text for p in Document(BytesIO(blob)).paragraphs], ["Edited draft", "Keep", "Two"])
+        self.assertEqual(self.path.read_bytes(), working)
+        pending = service.scan(self.repo)[0]["pending"]
+        self.assertEqual({r[4] for r in pending if r[1] == "Line"}, {"Changed too", "One"})
+
     def test_stash_rename_and_restore_with_unrelated_pending_document(self):
         renamed = self.path.rename(self.root / "Renamed.docx")
         other = self.root / "Other.docx"
