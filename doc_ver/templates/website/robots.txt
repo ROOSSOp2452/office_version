@@ -3,5 +3,7 @@ Disallow: /
 Allow: /$
 Allow: /about/$
 Allow: /contact/$
+Allow: /download/$
+Allow: /releases/$
 Allow: /sitemap.xml$
 Sitemap: {{ sitemap }}

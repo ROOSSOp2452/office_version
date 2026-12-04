@@ -51,21 +51,15 @@ class WebsiteTests(TestCase):
         response = self.client.get(reverse("sitemap"))
         locations = ElementTree.fromstring(response.content).findall(".//{*}loc")
         self.assertEqual({x.text for x in locations},
-                         {"http://testserver" + reverse(x) for x in ("home", "about", "contact")})
+                         {"http://testserver" + reverse(x) for x in ("home", "about", "contact", "desktop_download_select", "release_history")})
         self.assertContains(self.client.get(reverse("robots")), "Disallow: /")
         self.assertRedirects(self.client.get("/welcome/"), "/", status_code=301)
         for path in ("/dashboard/", "/repositories/", "/login/"):
             self.assertIn("noindex", self.client.get(path)["X-Robots-Tag"])
         self.assertRedirects(self.client.get("/dashboard/"), "/login/?next=/dashboard/")
 
-    def test_installer_download(self):
-        with TemporaryDirectory() as temp:
-            installer = Path(temp) / "setup.exe"
-            installer.write_bytes(b"installer fixture")
-            with self.settings(DESKTOP_INSTALLER=installer):
-                response = self.client.get(reverse("desktop_download"))
-                self.assertIn("FolioHistorySetup.exe", response["Content-Disposition"])
-                self.assertEqual(b"".join(response.streaming_content), installer.read_bytes())
+    def test_installer_download_requires_published_release(self):
+        self.assertEqual(self.client.get(reverse("desktop_download")).status_code, 404)
 
     def test_operating_system_selection(self):
         response = self.client.get(reverse("home"))
@@ -76,19 +70,11 @@ class WebsiteTests(TestCase):
             self.assertRedirects(self.client.get(reverse("desktop_download_select"), {"os": platform}),
                                  reverse(route), fetch_redirect_response=False)
         for platform in ("", "macos", "../../secret"):
-            self.assertRedirects(self.client.get(reverse("desktop_download_select"), {"os": platform}),
-                                 reverse("home") + "#download", fetch_redirect_response=False)
+            self.assertTemplateUsed(self.client.get(reverse("desktop_download_select"), {"os": platform}),
+                                    "website/downloads.html")
 
-    def test_linux_download_and_missing_file(self):
-        with TemporaryDirectory() as temp:
-            executable = Path(temp) / "FolioHistory"
-            with self.settings(DESKTOP_LINUX_EXECUTABLE=executable):
-                self.assertEqual(self.client.get(reverse("desktop_download_linux")).status_code, 404)
-                executable.write_bytes(b"\x7fELF Linux fixture")
-                response = self.client.get(reverse("desktop_download_linux"))
-                self.assertIn('filename="FolioHistory"', response["Content-Disposition"])
-                self.assertEqual(b"".join(response.streaming_content), executable.read_bytes())
-                response.close()
+    def test_linux_download_requires_published_release(self):
+        self.assertEqual(self.client.get(reverse("desktop_download_linux")).status_code, 404)
 
     def test_contact_validation_storage_and_confirmation(self):
         self.assertTrue(admin.site.is_registered(ContactInquiry))

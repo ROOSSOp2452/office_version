@@ -1,0 +1,88 @@
+name: docver
+services:
+  docver-db:
+    image: postgres:17.5-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-docver}
+      POSTGRES_USER: ${POSTGRES_USER:-docver}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    ports: ["127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"]
+    volumes: ["database:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: ${DB_MEMORY:-512m}
+
+  docver-backend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      POSTGRES_HOST: docver-db
+      POSTGRES_PORT: 5432
+      RELEASE_ROOT: /data/releases
+      BUILD_LOG_ROOT: /data/logs
+      FOLIO_GRAPH_STORAGE_DIR: /data/repositories
+      DOCVER_MEDIA_ROOT: /data/media
+      DOCVER_STATIC_ROOT: /data/static
+      RELEASE_SIGNING_KEY: /run/secrets/release-signing.pem
+      DOCVER_TRUST_PROXY: "1"
+    volumes:
+      - ${DOCVER_DATA_ROOT:-/opt/docver/data}/releases:/data/releases
+      - ${DOCVER_DATA_ROOT:-/opt/docver/data}/logs:/data/logs:ro
+      - ${DOCVER_DATA_ROOT:-/opt/docver/data}/repositories:/data/repositories
+      - ${DOCVER_DATA_ROOT:-/opt/docver/data}/media:/data/media
+      - ${DOCVER_DATA_ROOT:-/opt/docver/data}/static:/data/static
+      - ${RELEASE_SIGNING_KEY:?Set path to Ed25519 private key}:/run/secrets/release-signing.pem:ro
+    depends_on:
+      docver-db: {condition: service_healthy}
+    mem_limit: ${BACKEND_MEMORY:-768m}
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: ["/tmp:size=256m"]
+
+  docver-nginx:
+    image: nginx:1.28.0-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./docker/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ${DOCVER_DATA_ROOT:-/opt/docver/data}/releases:/srv/releases:ro
+      - ${DOCVER_DATA_ROOT:-/opt/docver/data}/static:/srv/static:ro
+      - ${TLS_CERTIFICATE:?Set TLS_CERTIFICATE}:/etc/nginx/tls/fullchain.pem:ro
+      - ${TLS_PRIVATE_KEY:?Set TLS_PRIVATE_KEY}:/etc/nginx/tls/privkey.pem:ro
+    depends_on: [docver-backend]
+    mem_limit: 128m
+
+  docver-windows-builder:
+    profiles: [builders]
+    image: docver-windows-builder:${RELEASE_SOURCE_COMMIT:?Set trusted source commit}
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.windows
+      args:
+        PYTHON_WINDOWS_SHA256: ${PYTHON_WINDOWS_SHA256:?Set verified Python installer checksum}
+    network_mode: none
+    cpus: ${BUILD_CPUS:-1}
+    mem_limit: ${BUILD_MEMORY:-3g}
+    restart: "no"
+
+  docver-linux-builder:
+    profiles: [builders]
+    image: docver-linux-builder:${RELEASE_SOURCE_COMMIT:?Set trusted source commit}
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.linux
+    network_mode: none
+    cpus: ${BUILD_CPUS:-1}
+    mem_limit: ${BUILD_MEMORY:-3g}
+    restart: "no"
+
+volumes:
+  database:

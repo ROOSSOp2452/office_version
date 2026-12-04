@@ -1,0 +1,25 @@
+[Unit]
+Description=DocVer trusted sequential build worker
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+User=docver
+Group=docver
+SupplementaryGroups=docker
+WorkingDirectory=/opt/docver/source/doc_ver
+EnvironmentFile=/opt/docver/source/.env
+ExecStart=/opt/docver/worker-venv/bin/python manage.py release_worker
+Restart=on-failure
+RestartSec=10
+KillMode=control-group
+TimeoutStopSec=45
+UMask=0022
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/docver/data
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,56 @@
+"""Runs INSIDE a builder using that platform's Python, never host cross-compilation."""
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+version = os.environ.get("DOCVER_VERSION", "")
+if not re.fullmatch(r"(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})(?:-(?:alpha|beta|rc)\.[1-9][0-9]{0,3})?", version):
+    raise SystemExit("Invalid DOCVER_VERSION")
+mode = os.environ.get("DOCVER_PACKAGING", "onefile")
+if mode not in ("onefile", "onedir"):
+    raise SystemExit("Invalid packaging mode")
+base = Path(os.environ.get("DOCVER_SOURCE_ROOT", str(Path(__file__).resolve().parent)))
+output = Path(os.environ.get("DOCVER_OUTPUT_DIR", "Z:/output" if sys.platform == "win32" else "/output"))
+output.mkdir(parents=True, exist_ok=True)
+os.environ["PYINSTALLER_CONFIG_DIR"] = os.environ.get("DOCVER_CACHE_DIR", "Z:/cache" if sys.platform == "win32" else "/cache")
+subprocess.run([sys.executable, "-m", "pip", "check"], check=True)
+with tempfile.TemporaryDirectory(prefix="docver-build-") as temporary:
+    work = Path(temporary)
+    os.environ["FOLIO_HOME"] = str(work / "isolated-history")
+    source = work / "source"
+    # Reuse this entry point for native acceptance builds without copying server data.
+    shutil.copytree(base / "doc_ver/folio", source / "folio", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    shutil.copyfile(base / "doc_ver/launch.py", source / "launch.py")
+    (source / "packaging_hooks").mkdir()
+    shutil.copyfile(base / "doc_ver/packaging_hooks/hook-django.py", source / "packaging_hooks/hook-django.py")
+    icon = base / "doc_ver/app.ico"
+    if not icon.exists():
+        icon = base / "doc_ver/static/dashboard/assets/images/favicon.ico"
+    shutil.copyfile(icon, source / "app.ico")
+    shutil.copyfile(base / "desktop/update-public-key.pem", source / "folio/update-public-key.pem")
+    (source / "folio/version.py").write_text(f'VERSION = {version!r}\n', encoding="utf-8")
+    parts = tuple(int(v) for v in version.split("-")[0].split(".")) + (0,)
+    (source / "version.txt").write_text(
+        "VSVersionInfo(ffi=FixedFileInfo(filevers=" + repr(parts) + ", prodvers=" + repr(parts) +
+        ", mask=0x3f, flags=0, OS=0x40004, fileType=1, subtype=0, date=(0,0)), "
+        "kids=[StringFileInfo([StringTable('040904B0', [StringStruct('ProductName', 'DocVer - Folio History'), "
+        f"StringStruct('FileVersion', {version!r}), StringStruct('ProductVersion', {version!r})])]), "
+        "VarFileInfo([VarStruct('Translation', [1033, 1200])])])", encoding="utf-8")
+    os.environ["DOCVER_BUILD_SOURCE"] = str(source)
+    subprocess.run([sys.executable, "-m", "compileall", "-q", str(source)], check=True)
+    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--distpath", str(work / "dist"),
+                    "--workpath", str(work / "build"), str(base / "desktop/build.spec")], cwd=source, check=True)
+    name = "DocVer-windows-x64" if sys.platform == "win32" else "DocVer-linux-x64"
+    if mode == "onedir":
+        archive = shutil.make_archive(str(work / name), "zip", work / "dist", name)
+        shutil.copyfile(archive, output / (name + ".zip"))
+    else:
+        name += ".exe" if sys.platform == "win32" else ""
+        shutil.copyfile(work / "dist" / name, output / name)
+        if sys.platform == "linux":
+            (output / name).chmod(0o755)
+print("Build completed:", version, mode)

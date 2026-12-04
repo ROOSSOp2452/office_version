@@ -25,12 +25,12 @@ h1,h2,h3,p,figure{margin:0}h1,h2{font-family:Georgia,"Times New Roman",serif;fon
 <a {% if active == 'home' %}aria-current="page"{% endif %} href="{% url 'home' %}">Home</a>
 <a {% if active == 'about' %}aria-current="page"{% endif %} href="{% url 'about' %}">About Us</a>
 <a {% if active == 'contact' %}aria-current="page"{% endif %} href="{% url 'contact' %}">Contact Us</a>
-<a class="push" href="{% url 'home' %}#download">Download Desktop App</a>
+<a class="push" href="{% url 'desktop_download_select' %}">Download Desktop App</a>
 {% if user.is_authenticated %}<a class="button" href="{% url 'dashboard' %}">Dashboard</a>{% else %}<a href="{% url 'login' %}">Login</a><a class="button" href="{% url 'register' %}">Sign Up</a>{% endif %}
 </nav></div></header>
 <main id="main">{% block content %}{% endblock %}</main>
 <footer><div class="wrap footrow"><a class="brand" href="{% url 'home' %}"><span class="mark" aria-hidden="true"></span>Folio History</a><small>© {% now "Y" %} Folio History</small>
-<nav class="footlinks" aria-label="Footer"><a href="{% url 'about' %}">About Us</a><a href="{% url 'contact' %}">Contact Us</a><a href="{% url 'home' %}#download">Desktop download</a></nav></div></footer>
+<nav class="footlinks" aria-label="Footer"><a href="{% url 'about' %}">About Us</a><a href="{% url 'contact' %}">Contact Us</a><a href="{% url 'desktop_download_select' %}">Desktop download</a></nav></div></footer>
 <script>
 document.documentElement.classList.add('enhanced');
 const menu = document.querySelector('.menu'), nav = document.querySelector('.navlinks');

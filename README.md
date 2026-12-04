@@ -1,0 +1,34 @@
+# DocVer self-hosted desktop releases
+
+The existing Folio History application remains in `doc_ver/`. Its desktop entry
+point is `launch.py`, with PySide6 UI, a local Django/SQLite store, watchdog file
+monitoring, Office document parsers, and existing remote authentication/sync.
+The web project retains its accounts, repositories, dashboard and public website.
+
+This implementation adds PostgreSQL-backed release records, a sequential trusted
+Ubuntu host worker, on-demand Wine/Windows and native Linux Docker builders,
+persistent artifacts, administrator publication controls, Nginx downloads and
+Ed25519-verified desktop updates. No external build, release or storage service is
+used. Initial image preparation downloads base images, Python and packages from
+their upstream registries; runtime builds have networking disabled.
+
+See [Ubuntu deployment and operations](docs/self-hosted-releases.md) for setup,
+signing, builds, acceptance testing, rollback, retention and troubleshooting.
+See [existing application documentation](doc_ver/README.md) for document workflows.
+
+Quick operator commands after deployment:
+
+```sh
+./scripts/build-all.sh 1.2.0
+./scripts/build-windows.sh 1.2.0 --rebuild
+./scripts/cancel-build.sh 1.2.0 --platform windows
+# Record native test results in Dashboard → Desktop releases before publishing.
+./scripts/publish-release.sh 1.2.0
+./scripts/rollback-release.sh 1.1.0
+./scripts/cleanup-releases.sh           # preview
+./scripts/cleanup-releases.sh --apply   # delete eligible unpublished releases
+```
+
+The code and automated tests do not substitute for Wine builds on Ubuntu or
+native acceptance on Windows 10/11 and Ubuntu 24.04. Release publication explicitly
+requires an administrator to record native test results for each artifact.

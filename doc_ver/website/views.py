@@ -7,7 +7,7 @@ from django.views.decorators.http import require_http_methods, require_safe
 
 from user.accounts import limited
 from .forms import ContactForm
-from .releases import VERSION
+from releases.models import ApplicationRelease
 
 
 PAGES = {
@@ -23,7 +23,7 @@ FAQ = (
     ("Which documents can I track?", "Folio History tracks Word (.docx), Excel (.xlsx) and PowerPoint (.pptx) files saved in Microsoft Office, WPS Office or another compatible editor."),
     ("Can I use Folio History offline?", "Yes. Create a local repository, review changes and commit versions offline. Connect to your account when you want to publish or sync a repository."),
     ("Can I restore an earlier document?", "Yes. Choose a document from a previous commit in History and restore it to your working folder. Review the restored file and commit it when ready."),
-    ("How do I install the desktop app?", "Choose Windows or Linux before downloading. On Windows 10 or 11, run FolioHistorySetup.exe. On Ubuntu 24.04 x64, make FolioHistory executable and open it. Then choose your document folder."),
+    ("How do I install the desktop app?", "Choose Windows or Linux on the download page. On Windows 10 or 11, open DocVer-windows-x64.exe. On Ubuntu 24.04 x64, make DocVer-linux-x64 executable and open it. Extract directory archives completely before launching. Then choose your document folder."),
 )
 
 
@@ -35,7 +35,7 @@ def page(request, name, *, status=200, **context):
     if name == "home":
         graph.extend([
             {"@type": "SoftwareApplication", "name": "Folio History", "applicationCategory": "BusinessApplication",
-             "operatingSystem": "Windows 10, Windows 11, Linux", "softwareVersion": VERSION,
+             "operatingSystem": "Windows 10, Windows 11, Linux", "softwareVersion": context.get("version", ""),
              "downloadUrl": request.build_absolute_uri(reverse("home") + "#download"), "description": description},
             {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q,
              "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in FAQ]},
@@ -47,7 +47,8 @@ def page(request, name, *, status=200, **context):
 
 @require_safe
 def home(request):
-    return page(request, "home", faq=FAQ, version=VERSION)
+    latest = ApplicationRelease.objects.filter(channel="stable", status="published", is_latest=True).first()
+    return page(request, "home", faq=FAQ, version=latest.version if latest else "Coming soon")
 
 
 @require_safe

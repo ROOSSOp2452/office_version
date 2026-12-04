@@ -1,0 +1,3 @@
+-r ../doc_ver/requirements.txt
+cryptography==46.0.3
+SecretStorage==3.3.3; sys_platform == "linux"

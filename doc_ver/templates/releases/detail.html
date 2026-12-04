@@ -1,0 +1,35 @@
+{% extends 'dashboard/base.html' %}
+{% block content %}
+<style>.release-actions{display:flex;gap:1rem;flex-wrap:wrap;margin:1rem 0}.release-hash{overflow-wrap:anywhere}.release-log{width:100%;height:16rem;border:1px solid #ccc;background:#fff}</style>
+<div class="container-fluid"><a href="{% url 'release_dashboard' %}">All releases</a><h1>{{ release.title }} · {{ release.version }}</h1>
+<p>{{ release.channel }} · {{ release.status }}{% if release.is_latest %} · Latest{% endif %}</p><div>{{ release.notes|linebreaks }}</div>
+<div class="card card-body"><h2>Build</h2><form method="post" class="release-actions">{% csrf_token %}
+<label>Platform <select name="platform"><option value="both">Both</option><option value="windows">Windows</option><option value="linux">Linux</option></select></label>
+<label>Packaging <select name="packaging"><option value="onefile">Single file</option><option value="onedir">Directory ZIP</option></select></label>
+<button name="action" value="build" class="btn btn-primary">Queue build</button><button name="action" value="retry" class="btn btn-outline-primary">Retry failed/cancelled build</button></form>
+{% for job in release.jobs.all %}<article><h3>{{ job.platform }} · {{ job.status }}</h3><p>Commit: {{ job.source_commit }} · Started: {{ job.started_at|default:'Pending' }} · Duration: {{ job.duration|default:'—' }}</p><p>{{ job.error }}</p>
+<a href="{% url 'release_logs' job.pk %}" target="_blank" rel="noopener">View current log tail</a>
+<details class="live-build" data-url="{% url 'release_logs' job.pk %}"><summary>Monitor build log · <span>{{ job.status }}</span></summary><pre class="release-log" aria-live="off">Open to load the log. Updates every five seconds.</pre></details>
+{% if job.status == 'running' or job.status == 'queued' %}<form method="post">{% csrf_token %}<input type="hidden" name="job" value="{{ job.pk }}"><button name="action" value="cancel" class="btn btn-outline-danger">Cancel build</button></form>{% endif %}</article>{% empty %}<p>No builds queued.</p>{% endfor %}</div>
+<div class="card card-body"><h2>Artifacts and native acceptance</h2>
+{% for artifact in release.artifacts.all %}<article><h3>{{ artifact.filename }}</h3><p>{{ artifact.file_size|filesizeformat }} · {{ artifact.download_count }} download requests · {{ artifact.packaging }}</p><p class="release-hash">SHA-256: <code>{{ artifact.sha256 }}</code></p>
+<p>{{ artifact.validation_notes|linebreaksbr }}</p><form method="post">{% csrf_token %}<input type="hidden" name="artifact" value="{{ artifact.pk }}"><label>Native OS, editor and workflow test results <textarea required name="validation_notes" class="form-control" rows="3">{{ artifact.validation_notes }}</textarea></label><button name="action" value="validate" class="btn btn-outline-primary">Record acceptance results</button></form></article>{% empty %}<p>No artifacts yet.</p>{% endfor %}</div>
+<div class="card card-body"><h2>Publication</h2><p>Publish or roll back only after testing on the native target OS. Publication verifies checksums and makes this the latest release in its channel.</p><form method="post" class="release-actions">{% csrf_token %}<button name="action" value="publish" class="btn btn-primary">Publish / mark latest</button><button name="action" value="rollback" class="btn btn-outline-primary">Roll back to this release</button><button name="action" value="unpublish" class="btn btn-outline-warning">Unpublish</button><button name="action" value="delete" class="btn btn-outline-danger" onclick="return confirm('Delete this unpublished release and its files permanently?')">Delete unpublished release</button></form></div>
+<div class="card card-body"><h2>Activity</h2>{% for event in activities %}<p>{{ event.created_at }} · {{ event.actor|default:'Host operator' }} · {{ event.action }} · {{ event.detail }}</p>{% endfor %}</div></div>
+<script>
+document.querySelectorAll('.live-build').forEach(panel=>{
+  let busy=false;
+  async function refresh(){
+    if(!panel.open || busy || document.hidden)return;
+    busy=true;
+    try{const response=await fetch(panel.dataset.url,{cache:'no-store'});
+      if(response.ok && response.headers.get('X-Build-Status')){
+        panel.querySelector('span').textContent=response.headers.get('X-Build-Status');
+        panel.querySelector('pre').textContent=await response.text();
+      }
+    }finally{busy=false;}
+  }
+  panel.addEventListener('toggle',refresh);setInterval(refresh,5000);
+});
+</script>
+{% endblock %}

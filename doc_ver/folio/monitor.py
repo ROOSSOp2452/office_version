@@ -1,6 +1,7 @@
 import os
 import time
 from pathlib import Path
+from queue import Empty
 
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
@@ -48,7 +49,16 @@ class Events(FileSystemEventHandler):
 
 
 def observe(root, notify):
+    # Missing/removable working folders must fall back to scans, not crash startup.
+    if not Path(root).is_dir():
+        raise FileNotFoundError(f"Working folder is unavailable: {root}")
     observer = Observer()
     observer.schedule(Events(notify), str(root), recursive=True)
-    observer.start()
+    try:
+        observer.start()
+    except (OSError, Empty) as error:
+        observer.stop()
+        if observer.is_alive():
+            observer.join(timeout=5)
+        raise OSError(f"Cannot start filesystem monitor: {root}") from error
     return observer

@@ -195,8 +195,12 @@ class Window(DesktopActions, QMainWindow):
         branch = self.menuBar().addMenu("&Branch")
         self.manage_branches = branch.addAction("Manage branches…", self.branch_actions)
         tools = self.menuBar().addMenu("&Tools")
+        from .integration import show_registration
+        tools.addAction("Register desktop links...", lambda: show_registration(self))
         tools.addAction("Settings…", self.account_settings)
         help_menu = self.menuBar().addMenu("&Help")
+        from .updates import show_update_dialog
+        help_menu.addAction("Check for updates...", lambda: show_update_dialog(self))
         help_menu.addAction("About Folio History", lambda: QMessageBox.about(
             self, "About Folio History", "Folio History tracks changes to Word, Excel and PowerPoint documents."))
 

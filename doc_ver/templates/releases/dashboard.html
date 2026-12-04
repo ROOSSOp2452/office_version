@@ -1,0 +1,9 @@
+{% extends 'dashboard/base.html' %}
+{% block content %}
+<div class="container-fluid"><h1>Desktop releases</h1>
+<p>Artifacts: {{ used|filesizeformat }}. {% if free %}Free storage: {{ free|filesizeformat }}.{% endif %} Builds run sequentially on the trusted host worker.</p>
+<div class="card card-body"><h2>Create release</h2><form method="post">{% csrf_token %}{{ form.as_p }}<button class="btn btn-primary">Create draft</button></form></div>
+<div class="card card-body"><h2>Release history</h2><table class="table"><thead><tr><th>Version</th><th>Channel</th><th>Status</th><th>Created</th></tr></thead><tbody>
+{% for release in releases %}<tr><td><a href="{% url 'release_detail' release.pk %}">{{ release.version }}</a>{% if release.is_latest %} · Latest{% endif %}</td><td>{{ release.channel }}</td><td>{{ release.status }}</td><td>{{ release.created_at }}</td></tr>{% empty %}<tr><td colspan="4">No releases yet.</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% endblock %}

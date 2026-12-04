@@ -59,6 +59,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "website",
+    "releases",
     "django.contrib.sitemaps",
 ]
 
@@ -203,3 +204,28 @@ if os.getenv("FOLIO_GRAPH_STORAGE_DIR"):
 ORGANIZATION_REPOSITORY_LIMIT = int(os.getenv("FOLIO_ORG_REPOSITORY_LIMIT", "100"))
 ORGANIZATION_MEMBER_LIMIT = int(os.getenv("FOLIO_ORG_MEMBER_LIMIT", "100"))
 ORGANIZATION_STORAGE_BYTES = int(os.getenv("FOLIO_ORG_STORAGE_BYTES", str(2 * 1024**3)))
+
+# Server deployment overrides; folio.settings remains a local SQLite desktop store.
+if os.getenv("POSTGRES_HOST"):
+    DATABASES = {"default": {"ENGINE": "django.db.backends.postgresql",
+        "HOST": os.environ["POSTGRES_HOST"], "PORT": os.getenv("POSTGRES_PORT", "5432"),
+        "NAME": os.getenv("POSTGRES_DB", "docver"), "USER": os.getenv("POSTGRES_USER", "docver"),
+        "PASSWORD": os.environ["POSTGRES_PASSWORD"], "CONN_MAX_AGE": 60}}
+MEDIA_ROOT = Path(os.getenv("DOCVER_MEDIA_ROOT", str(BASE_DIR / "media")))
+STATIC_ROOT = Path(os.getenv("DOCVER_STATIC_ROOT", str(STATIC_ROOT)))
+RELEASE_ROOT = Path(os.getenv("RELEASE_ROOT", str(BASE_DIR.parent / "release_storage")))
+BUILD_LOG_ROOT = Path(os.getenv("BUILD_LOG_ROOT", str(BASE_DIR.parent / "build_logs")))
+BUILD_WORK_ROOT = Path(os.getenv("BUILD_WORK_ROOT", str(BASE_DIR.parent / "build_work")))
+BUILD_CACHE_ROOT = Path(os.getenv("BUILD_CACHE_ROOT", str(BASE_DIR.parent / "build_cache")))
+RELEASE_SOURCE_COMMIT = os.getenv("RELEASE_SOURCE_COMMIT", "")
+RELEASE_RETENTION = int(os.getenv("RELEASE_RETENTION", "5"))
+RELEASE_SIGNING_KEY = os.getenv("RELEASE_SIGNING_KEY", "")
+RELEASE_REQUIRE_SIGNATURE = os.getenv("RELEASE_REQUIRE_SIGNATURE", "1") == "1"
+RELEASE_WINDOWS_SIGNER = os.getenv("RELEASE_WINDOWS_SIGNER", "")
+BUILD_CPUS = float(os.getenv("BUILD_CPUS", "1"))
+BUILD_MEMORY = os.getenv("BUILD_MEMORY", "3g")
+BUILD_TIMEOUT = int(os.getenv("BUILD_TIMEOUT", "3600"))
+BUILD_MIN_FREE_BYTES = int(os.getenv("BUILD_MIN_FREE_BYTES", str(8 * 1024**3)))
+if os.getenv("DOCVER_TRUST_PROXY") == "1":
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+CSRF_TRUSTED_ORIGINS = [v for v in os.getenv("CSRF_TRUSTED_ORIGINS", "").split(",") if v]

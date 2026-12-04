@@ -25,3 +25,27 @@ doc_ver/folio/migrations/0002_commit_description_commit_merge_parent_and_more.py
 **/.folio-secret
 /doc_ver/user/migrations
 /doc_ver/website/migrations
+
+# Deployable schema history and local deployment secrets/artifacts.
+!doc_ver/user/migrations/
+!doc_ver/user/migrations/*.py
+!doc_ver/website/migrations/
+!doc_ver/website/migrations/*.py
+**/.venv/
+.env
+.env.*
+!.env.example
+/release_storage/
+/build_logs/
+/build_work/
+/build_cache/
+/secrets/
+/certs/
+/doc_ver/dist/
+/doc_ver/build/
+/doc_ver/collected-static/
+/doc_ver/media/
+/build-native-check.log
+/doc_ver/user/migrations
+/doc_ver/website/migrations
+/doc_ver/releases/migrations

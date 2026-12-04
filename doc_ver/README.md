@@ -4,13 +4,16 @@ Folio History tracks Word, Excel and PowerPoint documents edited in Microsoft Of
 
 ## Windows installation
 
-Open **Desktop application** on the website or visit `/welcome/`. **Download Desktop Application** serves `dist/FolioHistorySetup.exe`. Run the installer and confirm to install version 1.1.0 for your Windows account. Launch **Folio History** from the Start menu. The installer registers the **Open in Desktop Application** link. Windows 10 or 11 x64 is required. A separate Python installation is needed only for source development.
+The self-hosted release system now serves published artifacts from `/download/`.
+Follow [deployment and release operations](../docs/self-hosted-releases.md) for Docker builds, storage, signing and publication. Windows portable releases are named `DocVer-windows-x64.exe`; place the executable in a permanent application folder, launch it, then optionally use **Tools > Register desktop links**. Directory ZIP releases must be fully extracted. Windows 10 or 11 x64 is required.
+
+The existing `build_exe.py` installer remains available for legacy native builds as `dist/FolioHistorySetup.exe`. The following uninstall instructions apply to those installer-based versions:
 
 To uninstall, close Folio History and choose **Uninstall** in Windows Settings > Apps. A Windows dialog confirms removal and reports completion or any error. Documents and stored history are preserved. If an older installation opens only a terminal when uninstalling, run the latest `FolioHistorySetup.exe` once to replace its uninstall registration, then uninstall from Settings.
 
 ## Linux executable
 
-The website asks users to select Windows or Linux before downloading. Linux downloads are served from `dist/linux/FolioHistory`; set the Django `DESKTOP_LINUX_EXECUTABLE` setting to an absolute path to serve the binary from another location. Copy the Linux binary along with the Windows installer when deploying the server.
+The public download page lists published Linux artifacts from persistent release storage. Docker releases use `DocVer-linux-x64`; the legacy native build command below continues to produce `dist/linux/FolioHistory`. The old hard-coded executable settings no longer control public downloads.
 
 Build on Linux using Linux Python 3.12 or newer, on the same CPU architecture as the target computers. Windows cannot directly build a Linux binary with PyInstaller. From `doc_ver`:
 
@@ -24,7 +27,7 @@ venv-linux/bin/python -m tests.linux_packaged_check
 
 The output `dist/linux/FolioHistory` is a single native executable with Python bundled; Linux executables do not use the `.exe` extension. After downloading or copying it, run `chmod +x FolioHistory` if needed, then `./FolioHistory`. Build on the oldest Linux distribution you intend to support; the target must provide compatible system libraries and a graphical desktop with Qt's system dependencies. On Ubuntu, install `libxcb-cursor0` if Qt reports a missing xcb platform dependency. The build produced in this workspace uses x86-64 Linux with glibc 2.39 (Ubuntu 24.04); older distributions require a separate compatible build. When building through WSL, keep the virtual environment on Linux's native filesystem for faster packaging.
 
-This is a portable executable, without desktop-menu or `foliohistory://` registration; clone by pasting the repository API URL in **File > Clone repository**.
+This is a portable executable. Use **Tools > Register desktop links** to opt into per-user desktop-menu and `foliohistory://` registration after placing the executable in its permanent location, or paste the repository API URL in **File > Clone repository**.
 
 Linux stores history in `$XDG_DATA_HOME/FolioHistory` (default `~/.local/share/FolioHistory`); `FOLIO_HOME` overrides this. Sign-in requires an unlocked Secret Service credential store, such as GNOME Keyring, in the desktop session. Local document history works without signing in.
 

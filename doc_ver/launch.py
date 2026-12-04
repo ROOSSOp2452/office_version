@@ -14,6 +14,8 @@ def main():
     from folio.window import Window
     app = QApplication(sys.argv)
     app.setApplicationName("Folio History")
+    from folio.version import VERSION
+    app.setApplicationVersion(VERSION)
     lock = QLockFile(str(settings.DATA / "app.lock"))
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from hashlib import sha256
