@@ -104,6 +104,8 @@ Register again if the executable moves; File → Clone repository also works dir
    managed by your existing server certificate tooling. Reload Nginx after renewal.
    Compose serves HTTP redirects on 80 and HTTPS on 443. Do not expose backend 8000
    or database 5432 publicly; the DB mapping is loopback-only for the host worker.
+   HSTS defaults to one hour in `.env.example`, without subdomains/preload. Increase
+   it only after validating your HTTPS deployment and certificate renewal.
 
    Make `.env` readable only to your operator and service account. Systemd reads
    it as an EnvironmentFile; use simple `KEY=value` assignments. Compose overrides

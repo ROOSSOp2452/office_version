@@ -15,6 +15,8 @@ their upstream registries; runtime builds have networking disabled.
 See [Ubuntu deployment and operations](docs/self-hosted-releases.md) for setup,
 signing, builds, acceptance testing, rollback, retention and troubleshooting.
 See [existing application documentation](doc_ver/README.md) for document workflows.
+See [validation results and remaining acceptance checks](docs/validation.md) for
+what was actually exercised in this workspace.
 
 Quick operator commands after deployment:
 

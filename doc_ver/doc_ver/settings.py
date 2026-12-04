@@ -229,3 +229,5 @@ BUILD_MIN_FREE_BYTES = int(os.getenv("BUILD_MIN_FREE_BYTES", str(8 * 1024**3)))
 if os.getenv("DOCVER_TRUST_PROXY") == "1":
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 CSRF_TRUSTED_ORIGINS = [v for v in os.getenv("CSRF_TRUSTED_ORIGINS", "").split(",") if v]
+SECURE_SSL_REDIRECT = os.getenv("FOLIO_HTTPS") == "1"
+SECURE_HSTS_SECONDS = int(os.getenv("SECURE_HSTS_SECONDS", "0"))
