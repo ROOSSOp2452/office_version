@@ -21,19 +21,17 @@ class Setup {
                 zip.ExtractToDirectory(folder);
             }
             var exe = Path.Combine(folder, "FolioHistory.exe");
-            var uninstall = Path.Combine(root, "Uninstall.ps1");
+            var uninstall = Path.Combine(root, "Uninstall.exe");
             using (var script = Assembly.GetExecutingAssembly().GetManifestResourceStream("uninstall"))
             using (var output = File.Create(uninstall)) {
                 script.CopyTo(output);
             }
-            var powershell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
             using (var entry = Registry.CurrentUser.CreateSubKey(
                     @"Software\Microsoft\Windows\CurrentVersion\Uninstall\FolioHistory")) {
                 entry.SetValue("DisplayName", "Folio History");
                 entry.SetValue("DisplayIcon", exe);
                 entry.SetValue("InstallLocation", root);
-                entry.SetValue("UninstallString", "\"" + powershell +
-                    "\" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"" + uninstall + "\"");
+                entry.SetValue("UninstallString", "\"" + uninstall + "\"");
                 entry.SetValue("NoModify", 1);
                 entry.SetValue("NoRepair", 1);
             }

@@ -187,8 +187,31 @@ class ModuleTests(TestCase):
         self.assertRedirects(response, "/settings/")
         self.assertContains(self.client.get("/profile/"), "Document editor")
         png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQOXUGAALQAbtj1n6qAAAAAElFTkSuQmCC")
-        self.client.post("/settings/", {"action": "picture", "picture": SimpleUploadedFile("avatar.png", png)})
-        self.assertEqual(self.client.get("/profile/picture/")["Content-Type"], "image/png")
+        response = self.client.post("/settings/", {"action": "picture", "picture": SimpleUploadedFile("avatar.png", png)})
+        self.assertRedirects(response, "/settings/")
+        self.owner.refresh_from_db()
+        picture = self.client.get("/profile/picture/")
+        self.assertEqual(picture["Content-Type"], "image/png")
+        self.assertEqual(picture.content, bytes(self.owner.picture))
+        self.assertIn("no-store", picture["Cache-Control"])
+        self.assertContains(self.client.get("/settings/"), '<img class="folio-avatar" src="/profile/picture/"')
+
+        # A second upload must replace the stored image and the served content.
+        from PySide6.QtCore import QByteArray, QBuffer, QIODevice
+        from PySide6.QtGui import QImage
+        replacement = QImage(2, 2, QImage.Format.Format_RGB32)
+        replacement.fill(0xFF245B43)
+        output = QByteArray()
+        buffer = QBuffer(output)
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        self.assertTrue(replacement.save(buffer, "PNG"))
+        response = self.client.post("/settings/", {"action": "picture", "picture": SimpleUploadedFile("new-avatar.png", bytes(output))})
+        self.assertRedirects(response, "/settings/")
+        updated = self.client.get("/profile/picture/")
+        self.assertNotEqual(updated.content, picture.content)
+        self.owner.refresh_from_db()
+        self.assertEqual(updated.content, bytes(self.owner.picture))
+        self.assertIn("no-store", updated["Cache-Control"])
 
     def test_password_change_and_reset(self):
         old = Client()

@@ -1,5 +1,6 @@
 {% extends "website/base.html" %}
 {% block style %}
+#download{scroll-margin-top:24px}#download label{display:block;font-weight:650;margin-bottom:8px}#download select{min-width:0;max-width:100%;padding:.82em .75em;border:1px solid #bdcdc3;border-radius:7px;background:white;color:var(--ink)}#download button{cursor:pointer}
 .hero{background:linear-gradient(115deg,#f8faf4 20%,#e8f1e6);border-bottom:1px solid var(--line)}.hero-inner{display:grid;grid-template-columns:1fr 1fr;gap:6%;align-items:center;padding-block:clamp(3.5rem,6vw,6rem)}.hero h1 em{color:var(--green);font-weight:400}.hero .lead{margin:22px 0 27px}.compat{font-size:.86rem;margin-top:14px}.win{display:grid;grid-template-columns:repeat(2,6px);gap:2px}.win i{width:6px;height:6px;background:currentColor}
 .preview{position:relative;padding:35px 5% 24px;border:1px solid #c8d7c9;border-radius:18px;background-color:#e4eee2;background-image:radial-gradient(#b5c9b9 1px,transparent 1px);background-size:12px 12px}.sheet{background:#fff;box-shadow:0 14px 26px #22433119,5px 6px 0 -1px #f8fbf6,6px 7px 0 #b9cbbc;border:1px solid #bfcec4;border-radius:10px;overflow:hidden}.sheet-head,.file,.rev,.diff,.doclabels,.features,.steps{display:flex;align-items:center}.sheet-head{background:#20483d;color:white;gap:8px;padding:13px 16px;font-size:.78rem}.dots{display:flex;gap:4px;margin-right:5px}.dots i{background:#a4c6b4;width:6px;height:6px;border-radius:50%}.branch{margin-left:auto;color:#d5e9d9;font: .8rem Consolas,monospace}.paper{padding:22px}.file{gap:10px;font-weight:650}.docicon{width:32px;height:39px;display:grid;place-items:center;color:#34649b;background:#e7eefb;border:1px solid #b4c6de;border-radius:3px;font-family:Georgia,serif}.rev{font:.8rem Consolas,monospace;color:var(--dim);border-bottom:1px solid var(--line);padding:13px 0;margin-bottom:17px}.paper h3{font:600 1.26rem Georgia,serif;margin-bottom:9px}.paper p{font:1rem/1.5 Georgia,serif}.diff{gap:9px;padding:6px 10px;margin-top:5px;border-radius:4px;font-size:.95rem}.del{background:#f9eae5;color:#7f4639}.add{background:#e4f2e4;color:#27573a}.preview figcaption{text-align:center;font:.77rem Consolas,monospace;color:#425e51;margin-top:21px}
 .formats{border-bottom:1px solid var(--line);background:white}.doclabels{min-height:74px;gap:clamp(15px,3vw,44px);flex-wrap:wrap;padding-block:14px}.doclabels span{display:inline-flex;align-items:center;gap:8px;font-weight:600}.doclabels p{margin-right:auto}.glyph{font:.8rem Consolas,monospace;color:#355f93;background:#e5edf8;padding:4px 6px;border-radius:3px}.xlsx{color:#316540;background:#e0efdf}.pptx{color:#934a2e;background:#f8e9dc}
@@ -10,8 +11,15 @@
 <section class="hero"><div class="wrap hero-inner"><div>
 <p class="kicker">Document version control</p><h1>Every document.<br><em>Every version.</em></h1>
 <p class="lead">See what changed in Word, Excel and PowerPoint. Keep a local history of your work, compare drafts and bring your team’s edits together.</p>
-<div class="actions"><a class="button" href="{% url 'desktop_download' %}"><span class="win" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Download for Windows</a><a class="button light" href="#workflow">How it works</a></div>
-<p class="compat">Version {{ version }} · Windows 10 and 11 (64-bit)</p></div>
+<form id="download" action="{% url 'desktop_download_select' %}" method="get">
+<label for="download-os">Choose your operating system</label>
+<div class="actions"><select id="download-os" name="os" required aria-describedby="download-help">
+<option value="" selected disabled>Select Windows or Linux</option>
+<option value="windows">Windows (64-bit)</option><option value="linux">Linux (64-bit)</option>
+</select><button class="button" type="submit">Download desktop app</button><a class="button light" href="#workflow">How it works</a></div>
+<p id="download-help" class="compat">Windows 10/11 installer or Linux executable for Ubuntu 24.04 x64. On Linux, make the downloaded file executable before opening it.</p>
+</form>
+<p class="compat">Version {{ version }} · Windows and Linux (64-bit)</p></div>
 <figure class="preview"><div class="sheet"><div class="sheet-head"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>Folio History <span class="branch">⑂ main</span></div>
 <div class="paper"><div class="file"><span class="docicon" aria-hidden="true">W</span>Project brief.docx</div>
 <div class="rev">Version 2 → Version 3</div><h3>Launch schedule</h3><p>The team will share the first draft for review.</p>
@@ -28,5 +36,5 @@
 <article><h3>Review and commit</h3><p>Save in your usual editor, open Changes in Folio and select the files to keep. Give the commit a summary you can find later.</p></article>
 <article><h3>Publish when ready</h3><p>Connect a shared repository and manage collaborators in your browser. Fetch branch history, pull teammates’ work and push your own commits.</p></article></div></div></section>
 <section class="wrap section faqgrid"><div><p class="kicker">Questions &amp; answers</p><h2>Before you begin.</h2></div><div>{% for question,answer in faq %}<details><summary>{{ question }}</summary><p>{{ answer }}</p></details>{% endfor %}</div></section>
-<section class="cta"><div class="wrap"><h2>Start your document history.</h2><div class="actions"><a class="button light" href="{% url 'desktop_download' %}">Download desktop app</a>{% if user.is_authenticated %}<a href="{% url 'dashboard' %}">Open dashboard</a>{% else %}<a href="{% url 'register' %}">Create an account</a>{% endif %}</div></div></section>
+<section class="cta"><div class="wrap"><h2>Start your document history.</h2><div class="actions"><a class="button light" href="{% url 'home' %}#download">Download desktop app</a>{% if user.is_authenticated %}<a href="{% url 'dashboard' %}">Open dashboard</a>{% else %}<a href="{% url 'register' %}">Create an account</a>{% endif %}</div></div></section>
 {% endblock %}

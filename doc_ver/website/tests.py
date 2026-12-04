@@ -67,6 +67,29 @@ class WebsiteTests(TestCase):
                 self.assertIn("FolioHistorySetup.exe", response["Content-Disposition"])
                 self.assertEqual(b"".join(response.streaming_content), installer.read_bytes())
 
+    def test_operating_system_selection(self):
+        response = self.client.get(reverse("home"))
+        self.assertContains(response, 'name="os" required')
+        self.assertContains(response, 'value="windows"')
+        self.assertContains(response, 'value="linux"')
+        for platform, route in (("windows", "desktop_download"), ("linux", "desktop_download_linux")):
+            self.assertRedirects(self.client.get(reverse("desktop_download_select"), {"os": platform}),
+                                 reverse(route), fetch_redirect_response=False)
+        for platform in ("", "macos", "../../secret"):
+            self.assertRedirects(self.client.get(reverse("desktop_download_select"), {"os": platform}),
+                                 reverse("home") + "#download", fetch_redirect_response=False)
+
+    def test_linux_download_and_missing_file(self):
+        with TemporaryDirectory() as temp:
+            executable = Path(temp) / "FolioHistory"
+            with self.settings(DESKTOP_LINUX_EXECUTABLE=executable):
+                self.assertEqual(self.client.get(reverse("desktop_download_linux")).status_code, 404)
+                executable.write_bytes(b"\x7fELF Linux fixture")
+                response = self.client.get(reverse("desktop_download_linux"))
+                self.assertIn('filename="FolioHistory"', response["Content-Disposition"])
+                self.assertEqual(b"".join(response.streaming_content), executable.read_bytes())
+                response.close()
+
     def test_contact_validation_storage_and_confirmation(self):
         self.assertTrue(admin.site.is_registered(ContactInquiry))
         self.assertContains(self.client.post("/contact/", {**self.data, "email": "invalid"}),

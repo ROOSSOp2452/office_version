@@ -23,7 +23,7 @@ FAQ = (
     ("Which documents can I track?", "Folio History tracks Word (.docx), Excel (.xlsx) and PowerPoint (.pptx) files saved in Microsoft Office, WPS Office or another compatible editor."),
     ("Can I use Folio History offline?", "Yes. Create a local repository, review changes and commit versions offline. Connect to your account when you want to publish or sync a repository."),
     ("Can I restore an earlier document?", "Yes. Choose a document from a previous commit in History and restore it to your working folder. Review the restored file and commit it when ready."),
-    ("How do I install the desktop app?", "Download FolioHistorySetup.exe on a 64-bit Windows 10 or 11 PC. Run the installer, open Folio History from the Start menu and choose your document folder."),
+    ("How do I install the desktop app?", "Choose Windows or Linux before downloading. On Windows 10 or 11, run FolioHistorySetup.exe. On Ubuntu 24.04 x64, make FolioHistory executable and open it. Then choose your document folder."),
 )
 
 
@@ -35,8 +35,8 @@ def page(request, name, *, status=200, **context):
     if name == "home":
         graph.extend([
             {"@type": "SoftwareApplication", "name": "Folio History", "applicationCategory": "BusinessApplication",
-             "operatingSystem": "Windows 10, Windows 11", "softwareVersion": VERSION,
-             "downloadUrl": request.build_absolute_uri(reverse("desktop_download")), "description": description},
+             "operatingSystem": "Windows 10, Windows 11, Linux", "softwareVersion": VERSION,
+             "downloadUrl": request.build_absolute_uri(reverse("home") + "#download"), "description": description},
             {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q,
              "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in FAQ]},
         ])

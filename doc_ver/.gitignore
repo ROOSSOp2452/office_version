@@ -3,6 +3,7 @@ db.sqlite3
 collected-static/
 /doc_ver/doc_ver/__pycache__
 /venv
+/venv-linux/
 /build/
 /dist/
 /FolioHistory.spec

@@ -1,13 +1,29 @@
-{% extends 'dashboard/base.html' %}{% block content %}
-{% if title != 'Activity' %}<div class="cards"><section><h2>{{ user.username }}</h2><img src="{% url 'picture' %}" alt="Profile picture" width="72">
-<p>{{ user.bio }}</p><p>{{ user.timezone }}</p><p>{{ user.email }} · {{ user.mobile }}</p><p>Joined {{ user.date_joined|date }} · Last signed in {{ user.last_login }}</p></section>
-<section><h2>Repository usage</h2><p>{{ count }} used · {{ remaining }} remaining</p><a href="{% url 'repo_new' %}">Create repository</a>
-{% include 'dashboard/usage.html' %}</section></div>{% endif %}
-{% if title == 'Dashboard' %}<section><h2>Document history</h2><p>{{ documents }} documents ? {{ versions }} versions ? {{ commits }} commits</p></section>
-<div class="cards"><section><h2>Recently accessed</h2>{% for repo in visits %}<p><a href="{% url 'repository' repo.pk %}">{{ repo.name }}</a></p>{% empty %}<p>No visits yet.</p>{% endfor %}</section><section><h2>Recently updated</h2>{% for repo in updated %}<p><a href="{% url 'repository' repo.pk %}">{{ repo.name }}</a> ? {{ repo.updated }}</p>{% empty %}<p>No repositories yet.</p>{% endfor %}</section></div>{% endif %}
-{% if title == 'Dashboard' %}<section><h2>Storage by repository</h2>{% for repo in repo_storage %}<p><a href="{% url 'storage' repo.pk %}">{{ repo.name }}</a> ? {{ repo.used|filesizeformat }}</p>{% empty %}<p>No repository storage in use.</p>{% endfor %}</section>{% endif %}
-<section><h2>Contributions</h2><div class="metrics"><p><b>{{ activity.total }}</b>Total</p><p><b>{{ activity.current }} days</b>Current streak</p><p><b>{{ activity.longest }} days</b>Longest streak</p></div>
-<div class="heatwrap"><div class="heatmap" aria-label="Daily contributions over the past year">{% for day,count,level in activity.heatmap %}<span class="l{{ level }}" title="{{ day|date:'Y-m-d' }} · {{ count }} contributions"></span>{% endfor %}</div></div>
-<p>Today {{ activity.daily }} · This week {{ activity.weekly }} · This month {{ activity.monthly }} · This year {{ activity.yearly }}</p></section>
-<section><h2>Recent activity</h2>{% for event in activity.recent %}<p>{{ event.action }} · {{ event.created }}
-{% if event.repository %} · {{ event.repository.name }}{% endif %}</p>{% empty %}<p>No contributions yet.</p>{% endfor %}</section>{% endblock %}
+{% extends 'dashboard/base.html' %}{% block content %}
+{% if title != 'Activity' %}
+<div class="cards">
+<section>
+<div class="folio-profile-heading"><img src="{% url 'picture' %}" alt="Profile picture" width="64" height="64"><div><p class="folio-eyebrow">Your workspace</p><h2>{{ user.username }}</h2><span class="folio-muted">{{ user.timezone }}</span></div></div>
+{% if user.bio %}<p>{{ user.bio }}</p>{% endif %}
+<div class="folio-profile-details"><span>{{ user.email }}</span>{% if user.mobile %}<span>{{ user.mobile }}</span>{% endif %}<span>Member since {{ user.date_joined|date }}</span><span>Last signed in {{ user.last_login|date:'M j, Y, P' }}</span></div>
+<a class="folio-text-link" href="{% url 'settings' %}">Manage your profile &rarr;</a>
+</section>
+<section><div class="folio-section-heading"><h2>Repository usage</h2><span class="folio-badge">{{ remaining }} remaining</span></div><p class="folio-large-number">{{ count }} <span>repositories in use</span></p>{% include 'dashboard/usage.html' %}<a class="folio-text-link" href="{% url 'repositories' %}">View repositories &rarr;</a></section>
+</div>
+{% endif %}
+{% if title == 'Dashboard' %}
+<div class="folio-stat-grid" aria-label="Document history">
+<section class="folio-stat"><span class="folio-stat-icon"><i data-lucide="files" aria-hidden="true"></i></span><div><p>Documents</p><strong>{{ documents }}</strong></div></section>
+<section class="folio-stat"><span class="folio-stat-icon"><i data-lucide="layers" aria-hidden="true"></i></span><div><p>Versions saved</p><strong>{{ versions }}</strong></div></section>
+<section class="folio-stat"><span class="folio-stat-icon"><i data-lucide="git-commit-horizontal" aria-hidden="true"></i></span><div><p>Commits</p><strong>{{ commits }}</strong></div></section>
+</div>
+<div class="cards">
+<section><h2>Recently accessed</h2>{% for repo in visits %}<a class="folio-list-row" href="{% url 'repository' repo.pk %}"><span>{{ repo.name }}</span><span aria-hidden="true">&rarr;</span></a>{% empty %}<div class="folio-empty"><i data-lucide="folder-open" aria-hidden="true"></i><p>No recent visits</p><span>Repositories you open will appear here.</span></div>{% endfor %}</section>
+<section><h2>Recently updated</h2>{% for repo in updated %}<a class="folio-list-row" href="{% url 'repository' repo.pk %}"><span>{{ repo.name }}</span><small>{{ repo.updated|date:'M j, Y' }}</small></a>{% empty %}<div class="folio-empty"><i data-lucide="clock" aria-hidden="true"></i><p>No updates yet</p><span>Your latest repository changes will appear here.</span></div>{% endfor %}</section>
+</div>
+<section><h2>Storage by repository</h2>{% for repo in repo_storage %}<a class="folio-list-row" href="{% url 'storage' repo.pk %}"><span>{{ repo.name }}</span><span class="folio-badge">{{ repo.used|filesizeformat }}</span></a>{% empty %}<p class="folio-empty">Storage usage will appear when you add documents.</p>{% endfor %}</section>
+{% endif %}
+<section><div class="folio-section-heading"><h2>Contributions</h2><span class="folio-muted">Past year</span></div><div class="metrics"><p><b>{{ activity.total }}</b>Total contributions</p><p><b>{{ activity.current }} <small>days</small></b>Current streak</p><p><b>{{ activity.longest }} <small>days</small></b>Longest streak</p></div>
+<div class="heatwrap"><div class="heatmap" aria-label="Daily contributions over the past year">{% for day,count,level in activity.heatmap %}<span class="l{{ level }}" title="{{ day|date:'Y-m-d' }} · {{ count }} contributions"></span>{% endfor %}</div></div>
+<div class="folio-contribution-footer"><span>Today <b>{{ activity.daily }}</b> &middot; This week <b>{{ activity.weekly }}</b> &middot; This month <b>{{ activity.monthly }}</b> &middot; This year <b>{{ activity.yearly }}</b></span><span class="folio-legend">Less <i></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i> More</span></div></section>
+<section><h2>Recent activity</h2>{% for event in activity.recent %}<div class="folio-list-row"><div><strong>{{ event.action }}</strong>{% if event.repository %}<span class="folio-muted"> &middot; {{ event.repository.name }}</span>{% endif %}</div><small>{{ event.created|date:'M j, Y, P' }}</small></div>{% empty %}<div class="folio-empty"><i data-lucide="activity" aria-hidden="true"></i><p>Your activity starts here</p><span>Document changes and contributions will appear in this feed.</span></div>{% endfor %}</section>
+{% endblock %}

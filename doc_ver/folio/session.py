@@ -2,6 +2,7 @@ import base64
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import sys
 from queue import Empty, Queue
 import secrets
 from threading import Thread
@@ -14,9 +15,13 @@ from .remote import NoRedirect
 
 
 def credentials():
-    from keyring.backends.Windows import WinVaultKeyring
+    if sys.platform == "win32":
+        from keyring.backends.Windows import WinVaultKeyring
 
-    return WinVaultKeyring()
+        return WinVaultKeyring()
+    from keyring.backends.SecretService import Keyring
+
+    return Keyring()
 
 
 def origin(value):

@@ -10,6 +10,7 @@ from django.shortcuts import redirect, render
 from django.templatetags.static import static
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
+from django.views.decorators.cache import never_cache
 
 from . import accounts, forms, repositories
 from .activity import summary
@@ -134,6 +135,7 @@ def settings_page(request):
 
 
 @login_required
+@never_cache
 def picture(request):
     if not request.user.picture:
         return redirect(static("user/default-profile.svg"))
