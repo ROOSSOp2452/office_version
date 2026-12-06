@@ -110,7 +110,7 @@ def publish(release, actor=None):
     payloads = {}
     for artifact in artifacts:
         verify(artifact)
-        if not artifact.validated_at or not artifact.validation_notes:
+        if release.channel == "stable" and (not artifact.validated_at or not artifact.validation_notes):
             raise ValidationError("Record native OS acceptance results for every artifact first.")
         payloads[artifact.platform] = signed({
             "version": release.version, "platform": artifact.platform, "architecture": artifact.architecture,

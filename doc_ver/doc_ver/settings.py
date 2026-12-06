@@ -102,7 +102,7 @@ WSGI_APPLICATION = "doc_ver.wsgi.application"
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
+        "NAME": Path(os.getenv("DOCVER_SQLITE_PATH", str(BASE_DIR / "db.sqlite3"))),
         "TEST": {"NAME": os.getenv("FOLIO_TEST_DATABASE")},
         "OPTIONS": {"transaction_mode": "IMMEDIATE", "timeout": 30, "init_command": "PRAGMA secure_delete=ON"},
     }
