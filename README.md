@@ -1,6 +1,9 @@
-# DocVer self-hosted desktop releases
+# Doc-Ver document version control
 
-The existing Folio History application remains in `doc_ver/`. Its desktop entry
+See [desktop changes, build instructions and limitations](docs/desktop-improvements.md)
+for the Doc-Ver rebranding, granular comparison, first-run setup and Windows wizard.
+
+The existing Doc-Ver application remains in `doc_ver/`. Its desktop entry
 point is `launch.py`, with PySide6 UI, a local Django/SQLite store, watchdog file
 monitoring, Office document parsers, and existing remote authentication/sync.
 The web project retains its accounts, repositories, dashboard and public website.

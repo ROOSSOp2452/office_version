@@ -121,7 +121,7 @@ class Workflow(unittest.TestCase):
         self.path.write_bytes(doc("Revised", "Keep", "Appendix"))
         rows = service.scan(self.repo)
         self.assertEqual(rows[0]["status"], "Modified")
-        self.assertEqual([x[0] for x in rows[0]["pending"]], ["Modified", "Added"])
+        self.assertEqual([x[0] for x in rows[0]["pending"] if x[1] != 'Package part'], ["Modified", "Added"])
         c = service.record(self.repo, "Revise draft", service.signature(rows))
         self.assertEqual(c.parent_commit,self.baseline)
         self.assertEqual(service.compare_commits(self.baseline,c)[0]["pending"],rows[0]["pending"])
@@ -197,12 +197,12 @@ class Workflow(unittest.TestCase):
         before = service.record(self.repo, "Multiline draft")
         self.path.write_bytes(doc("Draft\n\nAfter\n", "Keep"))
         expected = [["Modified", "Line", "3 → 3", "Before", "After"]]
-        self.assertEqual(service.scan(self.repo)[0]["pending"], expected)
+        self.assertEqual([r for r in service.scan(self.repo)[0]["pending"] if r[1] != 'Package part'], expected)
         self.repo.trackedfile_set.update(pending=[["Modified", "Paragraph", "1 → 1",
                                                    "Draft\n\nBefore\n", "Draft\n\nAfter\n"]])
-        self.assertEqual(service.scan(self.repo)[0]["pending"], expected)
+        self.assertEqual([r for r in service.scan(self.repo)[0]["pending"] if r[1] != 'Package part'], expected)
         after = service.record(self.repo, "Edit third line")
-        self.assertEqual(service.compare_commits(before, after)[0]["pending"], expected)
+        self.assertEqual([r for r in service.compare_commits(before, after)[0]["pending"] if r[1] != 'Package part'], expected)
 
     def test_corrupt_snapshot_refuses_restore(self):
         self.path.write_bytes(doc("Committed revision"))
@@ -227,5 +227,5 @@ class Workflow(unittest.TestCase):
         document.add_picture(BytesIO(picture))
         document.save(self.path)
         rows = service.scan(self.repo)[0]["pending"]
-        self.assertCountEqual([(r[0],r[1]) for r in rows],
-                              [("Added","Table"),("Added","Image"),("Added","Line")])
+        self.assertCountEqual([(r[0],r[1]) for r in rows if r[1] != 'Package part'],
+                              [("Added","Table cell"),("Added","Image"),("Added","Line")])

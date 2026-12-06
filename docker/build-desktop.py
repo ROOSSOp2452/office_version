@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix="docver-build-") as temporary:
     shutil.copyfile(base / "doc_ver/launch.py", source / "launch.py")
     (source / "packaging_hooks").mkdir()
     shutil.copyfile(base / "doc_ver/packaging_hooks/hook-django.py", source / "packaging_hooks/hook-django.py")
-    icon = base / "doc_ver/app.ico"
+    icon = base / "desktop/docver.ico"
     if not icon.exists():
         icon = base / "doc_ver/static/dashboard/assets/images/favicon.ico"
     shutil.copyfile(icon, source / "app.ico")
@@ -37,14 +37,14 @@ with tempfile.TemporaryDirectory(prefix="docver-build-") as temporary:
     (source / "version.txt").write_text(
         "VSVersionInfo(ffi=FixedFileInfo(filevers=" + repr(parts) + ", prodvers=" + repr(parts) +
         ", mask=0x3f, flags=0, OS=0x40004, fileType=1, subtype=0, date=(0,0)), "
-        "kids=[StringFileInfo([StringTable('040904B0', [StringStruct('ProductName', 'DocVer - Folio History'), "
+        "kids=[StringFileInfo([StringTable('040904B0', [StringStruct('ProductName', 'Doc-Ver'), "
         f"StringStruct('FileVersion', {version!r}), StringStruct('ProductVersion', {version!r})])]), "
         "VarFileInfo([VarStruct('Translation', [1033, 1200])])])", encoding="utf-8")
     os.environ["DOCVER_BUILD_SOURCE"] = str(source)
     subprocess.run([sys.executable, "-m", "compileall", "-q", str(source)], check=True)
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--distpath", str(work / "dist"),
                     "--workpath", str(work / "build"), str(base / "desktop/build.spec")], cwd=source, check=True)
-    name = "DocVer-windows-x64" if sys.platform == "win32" else "DocVer-linux-x64"
+    name = "Doc-Ver" if sys.platform == "win32" else "DocVer-linux-x64"
     if mode == "onedir":
         archive = shutil.make_archive(str(work / name), "zip", work / "dist", name)
         shutil.copyfile(archive, output / (name + ".zip"))
@@ -53,4 +53,12 @@ with tempfile.TemporaryDirectory(prefix="docver-build-") as temporary:
         shutil.copyfile(work / "dist" / name, output / name)
         if sys.platform == "linux":
             (output / name).chmod(0o755)
+    if sys.platform == "win32":
+        compiler = os.environ.get("DOCVER_ISCC", "C:/InnoSetup/ISCC.exe")
+        bundle = work / "dist" / "Doc-Ver" if mode == "onedir" else work / "installer-payload"
+        if mode == "onefile":
+            bundle.mkdir()
+            shutil.copyfile(work / "dist/Doc-Ver.exe", bundle / "Doc-Ver.exe")
+        subprocess.run([compiler, "/DBundleDir=" + str(bundle), "/DOutputDir=" + str(output),
+                        "/DAppVersion=" + version, str(base / "desktop/installer.iss")], check=True)
 print("Build completed:", version, mode)

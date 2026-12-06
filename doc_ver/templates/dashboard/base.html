@@ -2,7 +2,7 @@
 
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 
-<title>{{ title }} · Folio History</title>
+<title>{{ title }} · Doc-Ver</title>
 
 <script src="{% static 'dashboard/assets/js/config.js' %}"></script>
 
@@ -16,7 +16,7 @@
 <div class="container-fluid topbar-menu">
 <div class="folio-topbar-brand">
 <button type="button" class="button-collapse-toggle folio-topbar-control d-xl-none" aria-label="Open navigation"><i data-lucide="menu" aria-hidden="true"></i></button>
-<a class="folio-brand" href="{% url 'landing' %}">Folio History</a>
+<a class="folio-brand" href="{% url 'landing' %}">Doc-Ver</a>
 </div>
 <nav class="folio-topbar-actions" aria-label="Account and utilities">
 <a class="folio-topbar-control folio-desktop-link" href="{% url 'landing' %}" aria-label="Desktop application" title="Desktop application"><i data-lucide="monitor" aria-hidden="true"></i><span>Desktop application</span></a>
@@ -67,7 +67,7 @@
 
 <li class="side-nav-item"><a class="side-nav-link" href="{% url 'login' %}">Account access</a></li>{% endif %}</ul></div></aside>
 
-<div class="content-page"><main class="container-fluid folio-main"><nav class="folio-breadcrumb" aria-label="Breadcrumb"><a href="{% url 'dashboard' %}">Workspace</a><span aria-hidden="true">/</span><span aria-current="page">{{ title }}</span></nav><div class="folio-page-heading"><div><p class="folio-eyebrow">Folio History</p><h1>{{ title }}</h1></div>{% if title == 'Dashboard' or title == 'Repositories' %}<a class="folio-button primary" href="{% url 'repo_new' %}"><i data-lucide="plus" aria-hidden="true"></i>Create repository</a>{% endif %}</div>
+<div class="content-page"><main class="container-fluid folio-main"><nav class="folio-breadcrumb" aria-label="Breadcrumb"><a href="{% url 'dashboard' %}">Workspace</a><span aria-hidden="true">/</span><span aria-current="page">{{ title }}</span></nav><div class="folio-page-heading"><div><p class="folio-eyebrow">Doc-Ver</p><h1>{{ title }}</h1></div>{% if title == 'Dashboard' or title == 'Repositories' %}<a class="folio-button primary" href="{% url 'repo_new' %}"><i data-lucide="plus" aria-hidden="true"></i>Create repository</a>{% endif %}</div>
 
 {% for message in messages %}<p class="alert alert-info" role="status">{{ message }}</p>{% endfor %}
 

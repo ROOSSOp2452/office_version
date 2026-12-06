@@ -41,6 +41,8 @@ class Snapshot(models.Model):
 
 
 class Commit(models.Model):
+    author_name = models.CharField(max_length=200, blank=True)
+    author_email = models.EmailField(blank=True)
     repository = models.ForeignKey(Repository, on_delete=models.PROTECT)
     commit_message = models.TextField()
     wire_key = models.CharField(max_length=64, blank=True, db_index=True)

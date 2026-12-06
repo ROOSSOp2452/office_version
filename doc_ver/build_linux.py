@@ -10,7 +10,7 @@ def main():
     root = Path(__file__).resolve().parent
     subprocess.run([
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--onefile",
-        "--name", "FolioHistory", "--distpath", "dist/linux",
+        "--name", "Doc-Ver", "--distpath", "dist/linux",
         "--workpath", "build/linux", "--specpath", "build/linux",
         "--additional-hooks-dir", str(root / "packaging_hooks"),
         "--collect-submodules", "folio", "--collect-data", "pptx",
@@ -22,7 +22,7 @@ def main():
         "--add-data", str(root / "folio/migrations") + ":folio/migrations",
         "--exclude-module", "tkinter", str(root / "launch.py"),
     ], cwd=root, check=True)
-    print("Linux executable: " + str(root / "dist/linux/FolioHistory"))
+    print("Linux executable: " + str(root / "dist/linux/Doc-Ver"))
 
 
 if __name__ == "__main__":

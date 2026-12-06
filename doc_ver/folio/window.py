@@ -47,6 +47,9 @@ class Comparison(QWidget):
         self.grid = QTableView()
         self.model = DiffTable(self.grid)
         self.grid.setModel(self.model)
+        from .diff_delegate import DiffDelegate
+        self.diff_delegate = DiffDelegate(self.grid)
+        self.grid.setItemDelegateForColumn(3, self.diff_delegate)
         self.grid.setStyleSheet("QTableView { font: 10pt 'Consolas'; selection-background-color: #b6d8fc; selection-color: #24292f; }")
         self.grid.setShowGrid(False)
         self.grid.setWordWrap(True)
@@ -76,12 +79,59 @@ class Comparison(QWidget):
         self.formatting = QCheckBox("Show formatting and package details")
         self.formatting.toggled.connect(lambda: self.select(self.files.currentRow()))
         layout.addWidget(self.formatting)
+        navigation = QHBoxLayout()
+        granularity = QComboBox()
+        granularity.addItems(["Word changes", "Character changes"])
+        def set_granularity(index):
+            self.diff_delegate.characters = bool(index)
+            self.grid.viewport().update()
+            self.grid.resizeRowsToContents()
+        granularity.currentIndexChanged.connect(set_granularity)
+        navigation.addWidget(granularity)
+        navigation.addWidget(button("Side by side", self.side_by_side))
+        navigation.addStretch()
+        navigation.addWidget(button("Previous change", lambda: self.navigate(-1)))
+        navigation.addWidget(button("Next change", lambda: self.navigate(1)))
+        layout.addLayout(navigation)
         layout.addWidget(self.grid, 3)
         self.rows = []
         self.files.currentRowChanged.connect(self.select)
         self.model.lineToggled.connect(self.toggle_line)
         if staging:
             self.files.itemChanged.connect(self.file_checked)
+
+    def navigate(self, direction):
+        if not self.model.lines:
+            return
+        current = self.grid.currentIndex().row()
+        source = self.model.lines[current][0] if current >= 0 else -1
+        for step in range(1, len(self.model.lines) + 1):
+            row = (current + direction * step) % len(self.model.lines)
+            if self.model.lines[row][0] != source:
+                self.grid.setCurrentIndex(self.model.index(row, 3))
+                self.grid.scrollTo(self.model.index(row, 3))
+                break
+
+    def side_by_side(self):
+        from PySide6.QtWidgets import QDialog, QTextBrowser
+        from .text_diff import html_diff
+        from html import escape
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Document comparison · Doc-Ver")
+        dialog.resize(1000, 650)
+        layout = QHBoxLayout(dialog)
+        split = QSplitter()
+        layout.addWidget(split)
+        for revised, heading in ((False, "Original"), (True, "Revised")):
+            browser = QTextBrowser()
+            browser.setOpenExternalLinks(False)
+            body = [f"<h2>{heading}</h2>"]
+            for action, kind, location, before, after in self.model.rows:
+                body.append(f"<h4>{escape(kind)} {escape(location)}</h4>" +
+                            html_diff(before, after, revised, self.diff_delegate.characters))
+            browser.setHtml("".join(body))
+            split.addWidget(browser)
+        dialog.exec()
 
     def file_checked(self, item):
         index = self.files.row(item)
@@ -141,7 +191,9 @@ class Comparison(QWidget):
                              ("No line, table or media differences." if index >= 0 else "No changes"))
         self.summary.setTextFormat(Qt.TextFormat.PlainText)
         self.summary.setText(f"{self.rows[index]['file_path']}    ·    {summary}" if index >= 0 else summary)
-        details = {"Run formatting", "Paragraph formatting", "Text formatting", "Package part", "Section"}
+        details = {"Run formatting", "Paragraph formatting", "Text formatting", "Cell formatting", "Package part", "Section"}
+        if any(r[1] == "Package part" for r in diff):
+            self.summary.setText(self.summary.text() + "\nPackage details may include unsupported elements; these require whole-document staging.")
         self.formatting.setVisible(any(row[1] in details for row in diff))
         visible = [row for row in diff if row[1] not in details or self.formatting.isChecked()]
         if self.formatting.isChecked():
@@ -169,14 +221,16 @@ class Comparison(QWidget):
 class Window(DesktopActions, QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Folio History")
+        self.setWindowTitle("Doc-Ver")
         self.resize(1170, 720)
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.future = self.observer = self.repo = None
         self.dirty = threading.Event()
         self.deadline = self.next_scan = 0
         self.rows = []
-        self.prefs = QSettings("FolioHistory", "Desktop")
+        self.prefs = QSettings("Doc-Ver", "Desktop")
+        from .configuration import migrate_preferences
+        migrate_preferences(self.prefs)
         base, layout = panel()
         self.setCentralWidget(base)
         self.setStyleSheet(STYLE)
@@ -189,6 +243,10 @@ class Window(DesktopActions, QMainWindow):
         view = self.menuBar().addMenu("&View")
         view.addAction("Changes", lambda: self.tabs.setCurrentIndex(0), "Ctrl+1")
         view.addAction("History", lambda: self.tabs.setCurrentIndex(1), "Ctrl+2")
+        theme = view.addAction("Dark theme")
+        theme.setCheckable(True)
+        theme.setChecked(self.prefs.value("dark_theme", False, type=bool))
+        theme.toggled.connect(self.set_theme)
         repository = self.menuBar().addMenu("&Repository")
         repository.addAction("Remote sync…", self.graph_sync)
         self.settings_btn = repository.addAction("Repository settings…", self.settings)
@@ -198,11 +256,14 @@ class Window(DesktopActions, QMainWindow):
         from .integration import show_registration
         tools.addAction("Register desktop links...", lambda: show_registration(self))
         tools.addAction("Settings…", self.account_settings)
+        tools.addAction("Create account…", lambda: self.account_settings(register=True))
+        from .onboarding import show as configure
+        tools.addAction("Commit identity and folders…", lambda: configure(self, force=True))
         help_menu = self.menuBar().addMenu("&Help")
         from .updates import show_update_dialog
         help_menu.addAction("Check for updates...", lambda: show_update_dialog(self))
-        help_menu.addAction("About Folio History", lambda: QMessageBox.about(
-            self, "About Folio History", "Folio History tracks changes to Word, Excel and PowerPoint documents."))
+        help_menu.addAction("About Doc-Ver", lambda: QMessageBox.about(
+            self, "About Doc-Ver", "Doc-Ver tracks changes to Word, Excel and PowerPoint documents."))
 
         toolbar = QWidget()
         toolbar.setObjectName("toolbar")
@@ -224,14 +285,21 @@ class Window(DesktopActions, QMainWindow):
         for control in (self.repo_button, self.branch_button, self.sync_button):
             top.addWidget(control)
         top.addStretch()
+        self.pull_button = button("Pull origin", lambda: self.graph_sync("Pull"))
+        self.push_button = button("Push origin", lambda: self.graph_sync("Push"))
+        top.addWidget(self.pull_button)
+        top.addWidget(self.push_button)
+        top.addWidget(button("Account", self.account_settings))
         layout.addWidget(toolbar)
         self.welcome, welcome_layout = panel()
         welcome_layout.setSpacing(10)
         welcome_layout.addStretch()
-        title = QLabel("Let's get started!")
+        title = QLabel("Welcome to Doc-Ver")
         title.setObjectName("heading")
         welcome_layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignCenter)
-        for label, slot in (("Clone a repository…", self.clone_remote),
+        for label, slot in (("Sign in through your browser…", self.account_settings),
+                            ("Create an account…", lambda: self.account_settings(register=True)),
+                            ("Clone a repository…", self.clone_remote),
                             ("Create a new repository…", self.create_repo),
                             ("Add an existing repository…", self.add_repo)):
             control = button(label, slot)
@@ -269,6 +337,10 @@ class Window(DesktopActions, QMainWindow):
         self.description.setPlaceholderText("Description")
         form.addWidget(self.description)
         self.commit_btn = button("Commit", self.commit)
+        self.commit_btn.setShortcut("Ctrl+Return")
+        self.sync_button.setShortcut("Ctrl+Shift+F")
+        self.pull_button.setShortcut("Ctrl+Shift+L")
+        self.push_button.setShortcut("Ctrl+Shift+P")
         self.commit_btn.setObjectName("primary")
         self.working.files.itemChanged.connect(self.update_selection)
         form.addWidget(self.commit_btn)
@@ -337,6 +409,16 @@ class Window(DesktopActions, QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(200)
+        self.set_theme(theme.isChecked())
+
+    def set_theme(self, dark):
+        from .desktop_style import DARK_STYLE
+        self.setStyleSheet(DARK_STYLE if dark else STYLE)
+        self.prefs.setValue("dark_theme", dark)
+        for comparison in (self.working, self.historical):
+            comparison.model.dark = dark
+            comparison.diff_delegate.dark = dark
+            comparison.grid.viewport().update()
 
     def bring_to_front(self):
         if self.isMinimized():
@@ -388,6 +470,8 @@ class Window(DesktopActions, QMainWindow):
         self.status.clear()
         self.repo_button.set_value(self.repo.name if self.repo else "Select repository")
         self.sync_button.setEnabled(bool(self.repo))
+        self.pull_button.setEnabled(bool(self.repo and self.repo.remote_url))
+        self.push_button.setEnabled(bool(self.repo and self.repo.remote_url))
         self.manage_branches.setEnabled(bool(self.repo))
         self.workspace.setVisible(self.repo is not None)
         self.welcome.setVisible(self.repo is None)
@@ -511,7 +595,7 @@ class Window(DesktopActions, QMainWindow):
 
     def create_repo(self):
         from PySide6.QtWidgets import QInputDialog
-        parent = QFileDialog.getExistingDirectory(self,"Choose parent folder")
+        parent = QFileDialog.getExistingDirectory(self,"Choose parent folder", self.prefs.value("repository_location", ""))
         if parent:
             if Repository.objects.count() >= 10:
                 QMessageBox.warning(self,"Repository limit","You can create up to 10 repositories.")
@@ -592,6 +676,8 @@ class Window(DesktopActions, QMainWindow):
         selected_lines = {path: set(lines) for path, lines in self.working.partial.items()}
         selected = self.selected_paths() | selected_lines.keys()
         description = self.description.toPlainText()
+        author_name = self.prefs.value("author_name", "")
+        author_email = self.prefs.value("author_email", "")
         def finished(_):
             self.description.clear()
             self.message.clear()
@@ -599,17 +685,20 @@ class Window(DesktopActions, QMainWindow):
             self.next_scan = 0
         if repo:
             self.run_job(lambda: service.record(repo,msg,expected,selected=selected,description=description,
-                                                selected_lines=selected_lines),finished,"Creating commit…")
+                                                selected_lines=selected_lines, author_name=author_name,
+                                                author_email=author_email),finished,"Creating commit…")
 
     def history(self):
         commits = branches.history(service.current_branch(self.repo).head)
         self.branch_button.set_value(self.repo.active_branch)
         self.sync_button.set_value("Fetch origin" if self.repo.remote_url else "Publish repository")
+        self.pull_button.setEnabled(bool(self.repo.remote_url))
+        self.push_button.setEnabled(bool(self.repo.remote_url))
         self.commit_btn.setText("Commit to " + self.repo.active_branch)
         self.commit_list.blockSignals(True)
         self.commit_list.clear()
         for commit in commits:
-            self.commit_list.addItem(f"{commit.commit_message}\n{commit.created_at.astimezone():%d %b %Y, %H:%M}")
+            self.commit_list.addItem(f"{commit.commit_message}\n{commit.author_name or 'Unknown author'} · {commit.created_at.astimezone():%d %b %Y, %H:%M}")
         self.commit_list.setCurrentRow(0)
         self.commit_list.blockSignals(False)
         for box in (self.left,self.right):

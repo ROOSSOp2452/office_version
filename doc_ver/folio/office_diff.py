@@ -7,6 +7,7 @@ from zipfile import ZipFile
 
 from openpyxl import load_workbook
 from pptx import Presentation
+from docx import Document
 
 from .documents import compare
 from lxml import etree
@@ -58,8 +59,12 @@ def units(data, suffix):
             for cell in sheet._cells.values():
                 if cell.value is not None or cell.has_style:
                     values["Cell", f"{sheet.title}!{cell.coordinate}"] = (
-                        f"{cell.value if cell.value is not None else ''}  [style {cell.style_id}]"
+                        str(cell.value if cell.value is not None else '')
                     )
+                    # Style indices are workbook-local and can change without a visual change.
+                    values["Cell formatting", f"{sheet.title}!{cell.coordinate}"] = repr((
+                        str(cell.font), str(cell.fill), str(cell.border),
+                        str(cell.alignment), cell.number_format, str(cell.protection)))
         workbook.close()
     elif suffix == ".pptx":
         for i, slide in enumerate(Presentation(BytesIO(data)).slides, 1):
@@ -81,14 +86,27 @@ def units(data, suffix):
                             )
                 if shape.has_table:
                     for j, row in enumerate(shape.table.rows, 1):
-                        values["Table", f"{location}, row {j}"] = " | ".join(c.text for c in row.cells)
+                        for k, cell in enumerate(row.cells, 1):
+                            values["Table cell", f"{location}, row {j}, column {k}"] = cell.text
     return values
 
 
 def compare_file(path, before, after):
     suffix = Path(path).suffix.lower()
     if suffix == ".docx":
-        rows = compare(before, after)
+        rows = [row for row in compare(before, after) if row[1] != "Table"]
+        def cells(data):
+            if not data:
+                return {}
+            return {f"Table {t}, row {r}, column {c}": cell.text
+                    for t, table in enumerate(Document(BytesIO(data)).tables, 1)
+                    for r, row in enumerate(table.rows, 1)
+                    for c, cell in enumerate(row.cells, 1)}
+        old_cells, new_cells = cells(before), cells(after)
+        for location in sorted(old_cells.keys() | new_cells.keys()):
+            if old_cells.get(location) != new_cells.get(location):
+                rows.append(["Added" if location not in old_cells else "Deleted" if location not in new_cells else "Modified",
+                             "Table cell", location, old_cells.get(location, ""), new_cells.get(location, "")])
         for action, kind, location, left, right in list(rows):
             if kind == "Line" and action == "Modified":
                 old_sentences, new_sentences = (
@@ -124,18 +142,17 @@ def compare_file(path, before, after):
                     new.get(key, ""),
                 ]
             )
-        if not rows:
-            for kind, location in sorted(old.keys() | new.keys()):
-                if kind == "Package part" and old.get((kind, location)) != new.get((kind, location)):
-                    rows.append(
-                        [
-                            "Modified",
-                            kind,
-                            location,
-                            old.get((kind, location), ""),
-                            new.get((kind, location), ""),
-                        ]
-                    )
+        for kind, location in sorted(old.keys() | new.keys()):
+            if kind == "Package part" and old.get((kind, location)) != new.get((kind, location)):
+                rows.append(
+                    [
+                        "Modified",
+                        kind,
+                        location,
+                        old.get((kind, location), ""),
+                        new.get((kind, location), ""),
+                    ]
+                )
         return rows
     old, new = units(before, suffix), units(after, suffix)
     rows = []

@@ -7,7 +7,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 class Uninstall {
-    const string Title = "Uninstall Folio History";
+    const string Title = "Uninstall Doc-Ver";
 
     // Only installer-owned version folders may be removed; never follow junctions.
     internal static string[] VersionFolders(string root) {
@@ -58,7 +58,7 @@ class Uninstall {
                     if (!parent.WaitForExit(10000)) throw new IOException("The uninstaller is busy. Please try again.");
                 }
             } catch (ArgumentException) { /* Launcher has already exited. */ }
-            if (MessageBox.Show("Remove Folio History for this account? Your documents and history will be kept.",
+            if (MessageBox.Show("Remove Doc-Ver for this account? Your documents and history will be kept.",
                     Title, MessageBoxButtons.OKCancel, MessageBoxIcon.Question,
                     MessageBoxDefaultButton.Button2) != DialogResult.OK) return 0;
 
@@ -69,17 +69,17 @@ class Uninstall {
                     var exe = process.MainModule.FileName;
                     foreach (var folder in folders)
                         if (String.Equals(exe, Path.Combine(folder, "FolioHistory.exe"), StringComparison.OrdinalIgnoreCase))
-                            throw new IOException("Close Folio History, then try uninstalling again.");
+                            throw new IOException("Close Doc-Ver, then try uninstalling again.");
                 }
             }
             foreach (var folder in folders) Directory.Delete(folder, true);
-            File.Delete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Folio History.lnk"));
+            File.Delete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Doc-Ver.lnk"));
             Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\foliohistory", false);
             File.Delete(Path.Combine(root, "Uninstall.ps1"));
             File.Delete(Path.Combine(root, "Uninstall.exe"));
             if (Directory.Exists(root) && Directory.GetFileSystemEntries(root).Length == 0) Directory.Delete(root);
             Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\FolioHistory", false);
-            MessageBox.Show("Folio History has been uninstalled. Your documents and history have been kept.",
+            MessageBox.Show("Doc-Ver has been uninstalled. Your documents and history have been kept.",
                             Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 0;
         } catch (Exception error) {

@@ -1,3 +1,7 @@
+# Current desktop packaging
+
+See [desktop improvements](desktop-improvements.md) for the new Windows wizard, Inno compiler checksum, artifact names, and compatibility limits. New Windows releases use `Doc-Ver-Setup.exe` or `Doc-Ver.zip`; older published artifacts remain supported.
+
 # Ubuntu deployment and release operations
 
 ## Existing project and implementation choices
@@ -43,7 +47,7 @@ See [Qt Linux requirements](https://doc.qt.io/qt-6/linux.html) and
 The default outputs are `DocVer-windows-x64.exe` and `DocVer-linux-x64`. Directory
 mode produces `DocVer-windows-x64.zip` or `DocVer-linux-x64.zip`; it cannot be
 distributed as a single standalone executable. Extract the complete ZIP. AppImage
-and deb packages are not implemented. The UI keeps the established Folio History
+and deb packages are not implemented. The UI keeps the established Doc-Ver
 branding while file names use DocVer as requested. After placing a portable app
 in its permanent folder, use Tools → Register desktop links to associate
 `foliohistory://` links with that copy for your user account. On Linux this uses

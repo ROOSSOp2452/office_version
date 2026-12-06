@@ -2,11 +2,42 @@ from copy import deepcopy
 from io import BytesIO
 from zipfile import ZipFile
 from lxml import etree
+from difflib import SequenceMatcher
+
+
+def xml(data):
+    node = etree.fromstring(data, parser=etree.XMLParser(resolve_entities=False, no_network=True))
+    if node.getroottree().docinfo.doctype:
+        raise ValueError("Unexpected document type")
+    return node
+
+
+def merge_text(base, current, incoming):
+    """Merge disjoint edits in a single run, failing closed on overlap."""
+    if current == incoming or incoming == base:
+        return current
+    if current == base:
+        return incoming
+    if None in (base, current, incoming):
+        return None
+    def edits(value):
+        return [(a, b, value[c:d]) for tag, a, b, c, d in
+                SequenceMatcher(None, base, value, autojunk=False).get_opcodes() if tag != 'equal']
+    ours, theirs = edits(current), edits(incoming)
+    for a, b, text in ours:
+        for c, d, other in theirs:
+            if (a, b, text) == (c, d, other):
+                continue
+            if max(a, c) < min(b, d) or (a == b and c <= a <= d) or (c == d and a <= c <= b):
+                return None
+    result = base
+    for a, b, text in sorted(set(ours + theirs), reverse=True):
+        result = result[:a] + text + result[b:]
+    return result
 
 
 def merge_package(path, base, current, incoming, choose=None):
     """Merge independent text edits only when the package structure stays identical."""
-    from user.packages import xml
 
     prefix = {
         "docx": ("word/document.xml",),
@@ -57,9 +88,13 @@ def merge_package(path, base, current, incoming, choose=None):
                     for index, (x, y, z) in enumerate(zip(*(r.iter() for r in roots)), 1):
                         if editable(y) and x.text != z.text:
                             if y.text not in (x.text, z.text):
-                                if choose is None:
+                                merged = merge_text(x.text, y.text, z.text)
+                                if merged is not None:
+                                    y.text = merged
+                                elif choose is None:
                                     return None
-                                y.text = choose(name, index, x.text, y.text, z.text)
+                                else:
+                                    y.text = choose(name, index, x.text, y.text, z.text)
                             else:
                                 y.text = z.text
                     data = etree.tostring(roots[1], encoding="UTF-8", xml_declaration=True)

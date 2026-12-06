@@ -1,10 +1,11 @@
-"""Unified desktop diff for the semantic changes recorded by Folio."""
+"""Unified desktop diff for the semantic changes recorded by Doc-Ver."""
 
 from PySide6.QtCore import QAbstractTableModel, Qt, Signal
 from PySide6.QtGui import QColor
 
 
 class DiffTable(QAbstractTableModel):
+    dark = False
     lineToggled = Signal(object, bool)
 
     def __init__(self, parent=None):
@@ -74,10 +75,16 @@ class DiffTable(QAbstractTableModel):
                           Qt.AlignmentFlag.AlignHCenter if col == 2 else Qt.AlignmentFlag.AlignLeft)
             return horizontal | Qt.AlignmentFlag.AlignTop
         if role == Qt.ItemDataRole.BackgroundRole:
+            if self.dark:
+                return QColor("#161b22" if col == 3 and marker != "@@" else "#30363d")
+            if col == 3 and marker != "@@":
+                return QColor("#ffffff")
             if marker == "@@":
                 return QColor("#ddf4ff")
             if marker == "+":
                 return QColor("#ccffd8" if col < 2 else "#e6ffec")
             return QColor("#ffd7d5" if col < 2 else "#ffebe9")
         if role == Qt.ItemDataRole.ForegroundRole:
+            if self.dark:
+                return QColor("#c9d1d9")
             return QColor("#57606a" if col < 2 or marker == "@@" else "#24292f")

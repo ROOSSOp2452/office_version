@@ -1,5 +1,36 @@
 # Implementation validation
 
+## Desktop improvements — 2026-12-06
+
+| Check | Result |
+| --- | --- |
+| Full Django web/API suite | 71 tests: 70 passed, one existing file-backed SQLite concurrency guard skipped |
+| Skipped quota concurrency test rerun with isolated file-backed SQLite | Passed |
+| Workflow, Office branches, Linux configuration and granular regression suite | 30 passed; subsequent credential migration regression also passed in the 8-test granular suite |
+| Desktop GUI tests, separate offscreen process | 5 passed |
+| Sync/release targeted suite | 28 passed before the final full-suite run |
+| Desktop and server migration drift; Python compilation | No pending schema changes; compilation passed |
+| Native PyInstaller directory build and Inno Setup compile | Passed; Qt Windows/offscreen platform plugins included |
+| Installer lifecycle in an isolated workspace folder | Silent install, packaged startup, upgrade and uninstall passed; history database hash and sentinel preserved |
+| Final portable executable | Initialized a fresh profile, reopened history, and detected an externally saved Word edit |
+
+Artifacts: `build_work/docver-final/Doc-Ver-Setup.exe` (53,207,827 bytes) and
+`build_work/docver-final/Doc-Ver.zip`. Installer SHA-256:
+`8e2001f5bc767f9ec1c1a34777df50de48960a674d36f9d218a1f4d58c31c178`.
+Build evidence: `build_work/docver-final-build.log`; installer lifecycle evidence:
+`build_work/installer-check-596bdf76ab674298a2813e2ef5ef1011/`.
+
+These are unsigned local validation artifacts, not published production releases.
+The manifest signing public key is still the existing empty placeholder. The
+installer lifecycle was automated with explicit silent flags; human inspection of
+the graphical wizard, actual Windows 10/11 acceptance, legacy custom-installer
+upgrade, production registration and two-device sync remain unverified. Docker/Wine
+execution was not available here. The diff preview was exercised offscreen; that
+does not establish native font rendering or Office page-layout fidelity.
+
+See [implemented changes and unsupported operations](desktop-improvements.md).
+The full original acceptance checklist is **not complete**.
+
 Checks performed in this Windows workspace on 2026-12-04:
 
 | Check | Result |

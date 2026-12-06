@@ -3,7 +3,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ title }}</title><meta name="description" content="{{ description }}">
 <link rel="canonical" href="{{ canonical }}">
-<meta property="og:type" content="website"><meta property="og:site_name" content="Folio History">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Doc-Ver">
 <meta property="og:title" content="{{ title }}"><meta property="og:description" content="{{ description }}"><meta property="og:url" content="{{ canonical }}">
 <meta name="twitter:card" content="summary"><meta name="twitter:title" content="{{ title }}"><meta name="twitter:description" content="{{ description }}">
 <script type="application/ld+json">{{ schema|safe }}</script>
@@ -19,7 +19,7 @@ h1,h2,h3,p,figure{margin:0}h1,h2{font-family:Georgia,"Times New Roman",serif;fon
 </style></head><body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><div class="wrap navrow">
-<a class="brand" href="{% url 'home' %}"><span class="mark" aria-hidden="true"></span>Folio History</a>
+<a class="brand" href="{% url 'home' %}"><span class="mark" aria-hidden="true"></span>Doc-Ver</a>
 <button class="menu" type="button" aria-expanded="false" aria-controls="navigation">Menu</button>
 <nav class="navlinks" id="navigation" aria-label="Main navigation">
 <a {% if active == 'home' %}aria-current="page"{% endif %} href="{% url 'home' %}">Home</a>
@@ -29,7 +29,7 @@ h1,h2,h3,p,figure{margin:0}h1,h2{font-family:Georgia,"Times New Roman",serif;fon
 {% if user.is_authenticated %}<a class="button" href="{% url 'dashboard' %}">Dashboard</a>{% else %}<a href="{% url 'login' %}">Login</a><a class="button" href="{% url 'register' %}">Sign Up</a>{% endif %}
 </nav></div></header>
 <main id="main">{% block content %}{% endblock %}</main>
-<footer><div class="wrap footrow"><a class="brand" href="{% url 'home' %}"><span class="mark" aria-hidden="true"></span>Folio History</a><small>© {% now "Y" %} Folio History</small>
+<footer><div class="wrap footrow"><a class="brand" href="{% url 'home' %}"><span class="mark" aria-hidden="true"></span>Doc-Ver</a><small>© {% now "Y" %} Doc-Ver</small>
 <nav class="footlinks" aria-label="Footer"><a href="{% url 'about' %}">About Us</a><a href="{% url 'contact' %}">Contact Us</a><a href="{% url 'desktop_download_select' %}">Desktop download</a></nav></div></footer>
 <script>
 document.documentElement.classList.add('enhanced');

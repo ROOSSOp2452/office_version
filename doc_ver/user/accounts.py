@@ -127,7 +127,7 @@ def challenge(account, field, target):
             "expires": timezone.now() + timedelta(minutes=10), "attempts": 0})
         try:
             if field == "email":
-                send_mail("Verify your Folio email", f"Your verification code is {code}.",
+                send_mail("Verify your Doc-Ver email", f"Your verification code is {code}.",
                           settings.DEFAULT_FROM_EMAIL, [target])
             else:
                 import_string(settings.SMS_SENDER)(target, code)

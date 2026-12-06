@@ -1,4 +1,4 @@
-"""Light Windows appearance for the Folio desktop workspace."""
+"""Light Windows appearance for the Doc-Ver desktop workspace."""
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
@@ -96,3 +96,10 @@ QMenu { border: 1px solid #d1d5da; padding: 4px; }
 QMenu::item { padding: 5px 20px; }
 QMenu::item:selected { color: white; background: #0969da; }
 """
+
+DARK_STYLE = STYLE
+for light, dark in (("#ffffff", "#0d1117"), ("#24292f", "#e6edf3"),
+                    ("#f6f8fa", "#161b22"), ("#d1d5da", "#30363d"),
+                    ("#c8cdd2", "#484f58"), ("#eaeef2", "#30363d"),
+                    ("#dbeafe", "#26456b")):
+    DARK_STYLE = DARK_STYLE.replace(light, dark)

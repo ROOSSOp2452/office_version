@@ -29,7 +29,7 @@ def remove_container(name):
         raise RuntimeError(f"Cannot remove {name}: {result.stderr.strip()}")
 
 
-def validate_executable(path, platform):
+def validate_executable(path, platform, installer=False):
     with path.open("rb") as stream:
         header = stream.read(64)
         if platform == "linux":
@@ -39,7 +39,8 @@ def validate_executable(path, platform):
             if len(header) < 64 or header[:2] != b"MZ":
                 raise ValidationError("Expected a Windows executable.")
             stream.seek(struct.unpack("<I", header[60:64])[0])
-            if stream.read(6) != b"PE\x00\x00\x64\x86":
+            signature = stream.read(6)
+            if signature not in ((b"PE\x00\x00\x64\x86", b"PE\x00\x00\x4c\x01") if installer else (b"PE\x00\x00\x64\x86",)):
                 raise ValidationError("Expected an AMD64 PE executable.")
 
 
@@ -47,11 +48,11 @@ def validate_output(path, job):
     if path.is_symlink() or not path.is_file() or path.stat().st_size < 1024:
         raise ValidationError("Builder output is missing, unsafe or empty.")
     if job.packaging == "onefile":
-        validate_executable(path, job.platform)
+        validate_executable(path, job.platform, installer=path.name == "Doc-Ver-Setup.exe")
     else:
         with zipfile.ZipFile(path) as archive:
             names = archive.namelist()
-            executable = "DocVer-" + job.platform + "-x64" + (".exe" if job.platform == "windows" else "")
+            executable = "Doc-Ver.exe" if job.platform == "windows" else "DocVer-linux-x64"
             expected = executable.removesuffix(".exe") + "/" + executable
             if expected not in names or any(n.startswith("/") or ".." in Path(n).parts or "\\" in n for n in names):
                 raise ValidationError("Invalid directory archive.")
@@ -98,9 +99,9 @@ def run_job(job):
         logfile.parent.mkdir(parents=True, exist_ok=True)
         if shutil.disk_usage(stage).free < settings.BUILD_MIN_FREE_BYTES:
             raise ValidationError("Insufficient free disk space for a build.")
-        filename = f"DocVer-{job.platform}-x64" + (".exe" if job.platform == "windows" else "")
+        filename = "Doc-Ver-Setup.exe" if job.platform == "windows" else "DocVer-linux-x64"
         if job.packaging == "onedir":
-            filename = f"DocVer-{job.platform}-x64.zip"
+            filename = "Doc-Ver.zip" if job.platform == "windows" else "DocVer-linux-x64.zip"
         image = f"docver-{job.platform}-builder:{job.source_commit}"
         with logfile.open("ab", buffering=0) as log:
             log.write(f"Building {job.release.version} {job.platform} from {job.source_commit}\n".encode())

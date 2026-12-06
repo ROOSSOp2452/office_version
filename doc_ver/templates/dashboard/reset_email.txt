@@ -1,2 +1,2 @@
-Use this link to choose a new Folio History password.
+Use this link to choose a new Doc-Ver password.
 {{ protocol }}://{{ domain }}{% url 'password_reset_confirm' uidb64=uid token=token %}

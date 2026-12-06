@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QFormLayo
 from . import branches, graph_sync, service, session, storage, working_copy
 from .models import Branch, Commit
 from .office_diff import compare_file
+from .configuration import default_server
 
 
 class DesktopActions:
@@ -29,21 +30,21 @@ class DesktopActions:
         self.run_job(lambda: session.saved_identity(server, username, email), restored,
                      "Checking desktop account…")
 
-    def account_settings(self):
+    def account_settings(self, register=False):
         dialog = QDialog(self)
         dialog.setWindowTitle("Settings")
         layout = QVBoxLayout(dialog)
         form = QFormLayout()
         layout.addLayout(form)
-        address = QLineEdit(self.prefs.value("server", "http://127.0.0.1:8000"))
+        address = QLineEdit(self.prefs.value("server", default_server()))
         address.setReadOnly(bool(self.username))
-        form.addRow("Folio server", address)
+        form.addRow("Doc-Ver server", address)
         if self.username:
             email = QLabel(self.email or "Unavailable")
             email.setTextFormat(Qt.TextFormat.PlainText)
             email.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             form.addRow("Signed-in email", email)
-        action = "Sign out" if self.username else "Sign in"
+        action = "Sign out" if self.username else "Create account" if register else "Sign in"
         control = QPushButton(action)
         control.clicked.connect(dialog.accept)
         form.addRow("", control)
@@ -64,9 +65,10 @@ class DesktopActions:
             self.status.setText("Signed in." if result else "Signed out.")
             if result:
                 self.bring_to_front()
+                self.graph_sync("Browse repositories")
 
         self.run_job(
-            lambda: session.login(server) if action == "Sign in" else session.logout(server),
+            lambda: session.logout(server) if action == "Sign out" else session.login(server, register=True) if register else session.login(server),
             done,
             action,
         )
@@ -74,7 +76,7 @@ class DesktopActions:
     def open_uri(self, uri):
         parts = urlsplit(uri)
         args = parse_qs(parts.query)
-        if parts.scheme == "foliohistory" and parts.netloc == "clone" and args.get("url"):
+        if parts.scheme in ("docver", "foliohistory") and parts.netloc == "clone" and args.get("url"):
             self.clone_remote(args["url"][0])
 
     def clone_remote(self, url=None):
@@ -104,7 +106,7 @@ class DesktopActions:
             if not ok:
                 return
         if action == "Browse repositories":
-            server = session.origin(self.prefs.value("server", "http://127.0.0.1:8000"))
+            server = session.origin(self.prefs.value("server", default_server()))
             def choose(data):
                 namespaces = ["All accounts"] + sorted({r["namespace"] for r in data["repositories"]} | {o["organization__slug"] for o in data["organizations"]})
                 namespace, ok = QInputDialog.getItem(self, "Account", "Personal or organization account", namespaces, 0, False)
@@ -383,7 +385,7 @@ class DesktopActions:
         )
 
     def publish_to_owner(self, repo):
-        server = session.origin(self.prefs.value("server", "http://127.0.0.1:8000"))
+        server = session.origin(self.prefs.value("server", default_server()))
         def choose(data):
             organizations = [o for o in data["organizations"] if o["can_create"]]
             labels = ["Personal account"] + [o["organization__name"] for o in organizations]

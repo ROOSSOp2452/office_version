@@ -1,1 +1,2 @@
-{% extends "dashboard/base.html" %}{% block content %}<section><p>Allow Folio Desktop on this computer to access repositories as <strong>{{ user.username }}</strong>?</p><form method="post">{% csrf_token %}<button>Authorize desktop application</button></form></section>{% endblock %}
+{% extends "dashboard/account_base.html" %}{% block card %}<p>Authorize Doc-Ver to synchronize repositories as <strong>{{ user.username }}</strong>.</p><p>Only continue if you started this request in Doc-Ver. Your password stays in your browser.</p><form method="post">{% csrf_token %}<button type="submit">Authorize desktop application</button></form><p>You can close this page to cancel.</p>{% endblock %}
+

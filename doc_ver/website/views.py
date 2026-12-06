@@ -11,17 +11,17 @@ from releases.models import ApplicationRelease
 
 
 PAGES = {
-    "home": ("Folio History | Document version control for Office",
+    "home": ("Doc-Ver | Document version control for Office",
              "Track Word, Excel and PowerPoint changes locally. Compare versions, merge branches and share document history with your team."),
-    "about": ("About Folio History | Git for documents",
-              "Learn how Folio History brings local-first version control to documents edited in Microsoft Office and WPS Office."),
-    "contact": ("Contact Folio History | Product questions and support",
-                "Contact the Folio History team about desktop installation, document repositories, collaboration or product feedback."),
+    "about": ("About Doc-Ver | Git for documents",
+              "Learn how Doc-Ver brings local-first version control to documents edited in Microsoft Office and WPS Office."),
+    "contact": ("Contact Doc-Ver | Product questions and support",
+                "Contact the Doc-Ver team about desktop installation, document repositories, collaboration or product feedback."),
 }
 
 FAQ = (
-    ("Which documents can I track?", "Folio History tracks Word (.docx), Excel (.xlsx) and PowerPoint (.pptx) files saved in Microsoft Office, WPS Office or another compatible editor."),
-    ("Can I use Folio History offline?", "Yes. Create a local repository, review changes and commit versions offline. Connect to your account when you want to publish or sync a repository."),
+    ("Which documents can I track?", "Doc-Ver tracks Word (.docx), Excel (.xlsx) and PowerPoint (.pptx) files saved in Microsoft Office, WPS Office or another compatible editor."),
+    ("Can I use Doc-Ver offline?", "Yes. Create a local repository, review changes and commit versions offline. Connect to your account when you want to publish or sync a repository."),
     ("Can I restore an earlier document?", "Yes. Choose a document from a previous commit in History and restore it to your working folder. Review the restored file and commit it when ready."),
     ("How do I install the desktop app?", "Choose Windows or Linux on the download page. On Windows 10 or 11, open DocVer-windows-x64.exe. On Ubuntu 24.04 x64, make DocVer-linux-x64 executable and open it. Extract directory archives completely before launching. Then choose your document folder."),
 )
@@ -31,10 +31,10 @@ def page(request, name, *, status=200, **context):
     title, description = PAGES[name]
     canonical = request.build_absolute_uri(reverse(name))
     origin = request.build_absolute_uri(reverse("home"))
-    graph = [{"@type": "Organization", "@id": origin + "#organization", "name": "Folio History", "url": origin}]
+    graph = [{"@type": "Organization", "@id": origin + "#organization", "name": "Doc-Ver", "url": origin}]
     if name == "home":
         graph.extend([
-            {"@type": "SoftwareApplication", "name": "Folio History", "applicationCategory": "BusinessApplication",
+            {"@type": "SoftwareApplication", "name": "Doc-Ver", "applicationCategory": "BusinessApplication",
              "operatingSystem": "Windows 10, Windows 11, Linux", "softwareVersion": context.get("version", ""),
              "downloadUrl": request.build_absolute_uri(reverse("home") + "#download"), "description": description},
             {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q,
@@ -67,7 +67,7 @@ def contact(request):
         elif form.is_valid():
             if not form.cleaned_data["website"]:
                 form.save()
-            messages.success(request, "Your inquiry has been received. Thank you for contacting Folio History.")
+            messages.success(request, "Your inquiry has been received. Thank you for contacting Doc-Ver.")
             return redirect("contact")
     return page(request, "contact", form=form, status=status)
 

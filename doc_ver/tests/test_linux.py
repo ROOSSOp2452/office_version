@@ -31,7 +31,7 @@ class LinuxTests(unittest.TestCase):
             settings_file = str(Path(__file__).resolve().parents[1] / "folio/settings.py")
             with patch.dict(os.environ, {"XDG_DATA_HOME": directory}, clear=True), patch("sys.platform", "linux"):
                 settings = runpy.run_path(settings_file)
-            self.assertEqual(str(settings["DATA"]), str(Path(directory) / "FolioHistory"))
+            self.assertEqual(str(settings["DATA"]), str(Path(directory) / "Doc-Ver"))
             self.assertTrue(settings["DATA"].is_dir())
 
     def test_wrong_build_host_fails_before_pyinstaller(self):

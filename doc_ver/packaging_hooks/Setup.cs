@@ -9,7 +9,7 @@ using Microsoft.Win32;
 class Setup {
     [STAThread]
     static int Main() {
-        if (MessageBox.Show("Install Folio History for this Windows account?", "Folio History Setup",
+        if (MessageBox.Show("Install Doc-Ver for this Windows account?", "Doc-Ver Setup",
                 MessageBoxButtons.OKCancel) != DialogResult.OK) return 0;
         try {
             var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -28,7 +28,7 @@ class Setup {
             }
             using (var entry = Registry.CurrentUser.CreateSubKey(
                     @"Software\Microsoft\Windows\CurrentVersion\Uninstall\FolioHistory")) {
-                entry.SetValue("DisplayName", "Folio History");
+                entry.SetValue("DisplayName", "Doc-Ver");
                 entry.SetValue("DisplayIcon", exe);
                 entry.SetValue("InstallLocation", root);
                 entry.SetValue("UninstallString", "\"" + uninstall + "\"");
@@ -37,20 +37,20 @@ class Setup {
             }
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
             dynamic link = shell.CreateShortcut(Path.Combine(Environment.GetFolderPath(
-                Environment.SpecialFolder.Programs), "Folio History.lnk"));
+                Environment.SpecialFolder.Programs), "Doc-Ver.lnk"));
             link.TargetPath = exe;
             link.WorkingDirectory = folder;
             link.Save();
             using (var protocol = Registry.CurrentUser.CreateSubKey(@"Software\Classes\foliohistory")) {
-                protocol.SetValue("", "URL:Folio History");
+                protocol.SetValue("", "URL:Doc-Ver");
                 protocol.SetValue("URL Protocol", "");
                 using (var command = protocol.CreateSubKey(@"shell\open\command"))
                     command.SetValue("", "\"" + exe + "\" \"%1\"");
             }
-            MessageBox.Show("Open Folio History from the Start menu.", "Installation complete");
+            MessageBox.Show("Open Doc-Ver from the Start menu.", "Installation complete");
             return 0;
         } catch (Exception error) {
-            MessageBox.Show(error.Message, "Folio History setup failed");
+            MessageBox.Show(error.Message, "Doc-Ver setup failed");
             return 1;
         }
     }

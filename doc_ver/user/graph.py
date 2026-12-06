@@ -132,7 +132,7 @@ def purge_version(repo, path, digest):
 
 
 def validate_node(key, value, known, objects):
-    if not isinstance(value, dict) or set(value) != {
+    if not isinstance(value, dict) or set(value) - {"author"} != {
         "message",
         "description",
         "date",
@@ -140,6 +140,12 @@ def validate_node(key, value, known, objects):
         "files",
     }:
         raise ValueError("Invalid commit fields.")
+    if "author" in value:
+        author = value["author"]
+        if (not isinstance(author, dict) or set(author) != {"name", "email"}
+                or not all(isinstance(v, str) for v in author.values())
+                or len(author["name"]) > 200 or len(author["email"]) > 254):
+            raise ValueError("Invalid commit author.")
     if (
         not all(isinstance(value[k], str) for k in ("date", "message", "description"))
         or not value["message"].strip()
@@ -260,7 +266,7 @@ def push(account, repo, graph, body, review=None):
 def endpoint(request, pk=None):
     account = bearer(request)
     if not account:
-        return JsonResponse({"error": "Sign in to Folio Desktop."}, status=401)
+        return JsonResponse({"error": "Sign in to Doc-Ver."}, status=401)
     try:
         if pk is None:
             if request.method != "POST":

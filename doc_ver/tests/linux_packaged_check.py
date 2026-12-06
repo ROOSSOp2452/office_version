@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 def main():
     if sys.platform != "linux":
         raise SystemExit("Run this check on Linux after build_linux.py.")
-    executable = Path(__file__).resolve().parents[1] / "dist/linux/FolioHistory"
+    executable = Path(__file__).resolve().parents[1] / "dist/linux/Doc-Ver"
     with executable.open("rb") as stream:
         assert stream.read(4) == b"\x7fELF", "Expected a native Linux ELF executable"
     with TemporaryDirectory(prefix="folio-linux-check-") as temporary:

@@ -8,7 +8,7 @@ from pathlib import Path
 
 def run():
     exe = (Path(sys.argv[1]).resolve() if len(sys.argv) == 2 else
-           Path(__file__).resolve().parents[1] / "dist/FolioHistory/FolioHistory.exe")
+           Path(__file__).resolve().parents[1] / "dist/Doc-Ver/Doc-Ver.exe")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         profile = Path(temp) / "profile"
         os.environ["FOLIO_HOME"] = str(profile)
@@ -32,7 +32,7 @@ def run():
         document.save(path)
         subprocess.run(args, check=True, timeout=40)
         rows = service.changes(repo)
-        assert len(rows) == 1 and rows[0]["pending"] == [
+        assert len(rows) == 1 and [r for r in rows[0]["pending"] if r[1] != "Package part"] == [
             ["Modified", "Line", "2 → 2", "Second line", "External revision"]], rows
         connections.close_all()
         print("Packaged Windows application initialized, reopened, and detected the external edit.")

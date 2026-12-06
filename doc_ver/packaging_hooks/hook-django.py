@@ -1,4 +1,4 @@
-# Only the in-process ORM and its SQLite backend are used by Folio.
+# Only the in-process ORM and its SQLite backend are used by Doc-Ver.
 from PyInstaller.utils.hooks import collect_submodules
 
 hiddenimports = collect_submodules("django.db.backends.sqlite3") + [

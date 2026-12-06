@@ -30,9 +30,9 @@ def authorize(request):
         and re.fullmatch(r"[0-9]{1,5}", port)
         and 1024 <= int(port) <= 65535
     ):
-        return HttpResponseBadRequest("Invalid desktop sign-in request.")
+        return render(request, "dashboard/desktop_failure.html", {"title": "Unable to connect Doc-Ver"}, status=400)
     if request.method == "GET":
-        return render(request, "dashboard/desktop_consent.html", {"title": "Sign in to Folio Desktop"})
+        return render(request, "dashboard/desktop_consent.html", {"title": "Sign in to Doc-Ver"})
     DesktopSession.objects.filter(expires__lte=timezone.now()).delete()
     code = secrets.token_urlsafe(32)
     DesktopSession.objects.create(

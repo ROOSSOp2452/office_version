@@ -1,19 +1,22 @@
-# Folio History
+# Doc-Ver
 
-Folio History tracks Word, Excel and PowerPoint documents edited in Microsoft Office, WPS or another OOXML-compatible editor. The Windows desktop app keeps working files in the selected directory and records local commits in SQLite with SHA-256 verified snapshots. The Django service hosts accounts, shared repositories, branch history and merge reviews.
+Doc-Ver tracks Word, Excel and PowerPoint documents edited in Microsoft Office, WPS or another OOXML-compatible editor. The Windows desktop app keeps working files in the selected directory and records local commits in SQLite with SHA-256 verified snapshots. The Django service hosts accounts, shared repositories, branch history and merge reviews.
 
 ## Windows installation
 
-The self-hosted release system now serves published artifacts from `/download/`.
-Follow [deployment and release operations](../docs/self-hosted-releases.md) for Docker builds, storage, signing and publication. Windows portable releases are named `DocVer-windows-x64.exe`; place the executable in a permanent application folder, launch it, then optionally use **Tools > Register desktop links**. Directory ZIP releases must be fully extracted. Windows 10 or 11 x64 is required.
+Run `Doc-Ver-Setup.exe` and follow the graphical per-user wizard. Choose the
+installation directory and shortcuts; optionally launch Doc-Ver on completion.
+First-run setup configures your author identity, repository folder and server.
+Use Windows Settings > Apps to uninstall. History and repositories are preserved.
+See [desktop build instructions and limitations](../docs/desktop-improvements.md).
 
-The existing `build_exe.py` installer remains available for legacy native builds as `dist/FolioHistorySetup.exe`. The following uninstall instructions apply to those installer-based versions:
-
-To uninstall, close Folio History and choose **Uninstall** in Windows Settings > Apps. A Windows dialog confirms removal and reports completion or any error. Documents and stored history are preserved. If an older installation opens only a terminal when uninstalling, run the latest `FolioHistorySetup.exe` once to replace its uninstall registration, then uninstall from Settings.
+The self-hosted release system serves published artifacts from `/download/`.
+Follow [deployment operations](../docs/self-hosted-releases.md) for signing and
+publication. Portable `Doc-Ver.zip` must be fully extracted before launching.
 
 ## Linux executable
 
-The public download page lists published Linux artifacts from persistent release storage. Docker releases use `DocVer-linux-x64`; the legacy native build command below continues to produce `dist/linux/FolioHistory`. The old hard-coded executable settings no longer control public downloads.
+The public download page lists published Linux artifacts from persistent release storage. Docker releases use `DocVer-linux-x64`; the legacy native build command below continues to produce `dist/linux/Doc-Ver`. The old hard-coded executable settings no longer control public downloads.
 
 Build on Linux using Linux Python 3.12 or newer, on the same CPU architecture as the target computers. Windows cannot directly build a Linux binary with PyInstaller. From `doc_ver`:
 
@@ -22,14 +25,14 @@ python3 -m venv venv-linux
 venv-linux/bin/python -m pip install -r requirements.txt
 venv-linux/bin/python build_linux.py
 venv-linux/bin/python -m tests.linux_packaged_check
-./dist/linux/FolioHistory
+./dist/linux/Doc-Ver
 ```
 
-The output `dist/linux/FolioHistory` is a single native executable with Python bundled; Linux executables do not use the `.exe` extension. After downloading or copying it, run `chmod +x FolioHistory` if needed, then `./FolioHistory`. Build on the oldest Linux distribution you intend to support; the target must provide compatible system libraries and a graphical desktop with Qt's system dependencies. On Ubuntu, install `libxcb-cursor0` if Qt reports a missing xcb platform dependency. The build produced in this workspace uses x86-64 Linux with glibc 2.39 (Ubuntu 24.04); older distributions require a separate compatible build. When building through WSL, keep the virtual environment on Linux's native filesystem for faster packaging.
+The output `dist/linux/Doc-Ver` is a single native executable with Python bundled; Linux executables do not use the `.exe` extension. After downloading or copying it, run `chmod +x Doc-Ver` if needed, then `./Doc-Ver`. Build on the oldest Linux distribution you intend to support; the target must provide compatible system libraries and a graphical desktop with Qt's system dependencies. On Ubuntu, install `libxcb-cursor0` if Qt reports a missing xcb platform dependency. The build produced in this workspace uses x86-64 Linux with glibc 2.39 (Ubuntu 24.04); older distributions require a separate compatible build. When building through WSL, keep the virtual environment on Linux's native filesystem for faster packaging.
 
-This is a portable executable. Use **Tools > Register desktop links** to opt into per-user desktop-menu and `foliohistory://` registration after placing the executable in its permanent location, or paste the repository API URL in **File > Clone repository**.
+This is a portable executable. Use **Tools > Register desktop links** to opt into per-user desktop-menu and `docver://` registration after placing the executable in its permanent location, or paste the repository API URL in **File > Clone repository**.
 
-Linux stores history in `$XDG_DATA_HOME/FolioHistory` (default `~/.local/share/FolioHistory`); `FOLIO_HOME` overrides this. Sign-in requires an unlocked Secret Service credential store, such as GNOME Keyring, in the desktop session. Local document history works without signing in.
+New Linux profiles store history in `$XDG_DATA_HOME/Doc-Ver` (default `~/.local/share/Doc-Ver`). Existing legacy stores are reused in place; `DOCVER_HOME` overrides the location, with `FOLIO_HOME` retained for compatibility. Sign-in requires an unlocked Secret Service credential store, such as GNOME Keyring, in the desktop session. Local document history works without signing in.
 
 ## Run the server and desktop from source
 
@@ -47,8 +50,8 @@ Visit `http://127.0.0.1:8000/welcome/`. In another shell, run `.\venv\Scripts\py
 
 ## Work locally and collaborate
 
-1. **File > New repository** makes a new directory. Set its name, description and intended visibility. **File > Add local repository** baselines existing documents, including subfolders. The active folder is monitored while Folio is open. A full scan at startup also picks up offline changes.
-2. Edit DOCX, XLSX or PPTX files in your usual editor. Folio waits for a quiet interval, checks the inventory before and after parsing, hashes the original packages and ignores Office lock files. Review changed files under **Changes**. Clear a file checkbox to leave that document pending. For Word body text, tick the line changes to include in the commit. A partially checked file includes the selected text edits. Tick the file itself to include all formatting and embedded content. Enter a summary and optional description, then choose **Commit to** followed by the active branch name.
+1. **File > New repository** makes a new directory. Set its name, description and intended visibility. **File > Add local repository** baselines existing documents, including subfolders. The active folder is monitored while Doc-Ver is open. A full scan at startup also picks up offline changes.
+2. Edit DOCX, XLSX or PPTX files in your usual editor. Doc-Ver waits for a quiet interval, checks the inventory before and after parsing, hashes the original packages and ignores Office lock files. Review changed files under **Changes**. Clear a file checkbox to leave that document pending. For Word body text, tick the line changes to include in the commit. A partially checked file includes the selected text edits. Tick the file itself to include all formatting and embedded content. Enter a summary and optional description, then choose **Commit to** followed by the active branch name.
 3. Open **Tools > Settings**, enter the server origin and choose **Sign in**. After sign-in, Settings shows the account email and a **Sign out** button. Sign in to the existing website using your username, email or mobile, then authorize the application. A one-time code returns to a temporary loopback listener. The Windows client verifies state and exchanges the code with its PKCE verifier. Windows Credential Manager stores the rotating refresh token. **Sign out** revokes the session. Account settings can revoke all desktop sessions. Password changes and account suspension also invalidate desktop credentials.
 4. Choose **Publish repository** on the toolbar to create the server repository and upload local branch history. A retry of repository creation uses the same publication identifier. For a web repository, use **Open in Desktop Application**, or choose **File > Clone repository**, paste the repository API URL and choose an empty destination.
 5. **Status** and **Fetch** update local history and show how many commits the selected branch is ahead or behind. **Push** sends committed snapshots. **Pull** integrates a fast-forward into a clean working directory. **Sync** pulls and pushes. If both sides have commits, fetch, use **Branch > Manage branches > Merge** with the fetched remote branch, review the result, then push. The server compares the expected branch head inside a transaction. Retry an interrupted transfer after reconnecting.
@@ -57,17 +60,17 @@ Visit `http://127.0.0.1:8000/welcome/`. In another shell, run `.\venv\Scripts\py
 
 Under **Changes > Manage changes**, choose **Stash selected changes** to save the checked documents locally and return them to their committed state. **Restore stash** reapplies a saved stash as pending edits and removes it from the list after success. **Discard selected changes** asks for confirmation before restoring tracked documents and removing selected new documents.
 
-Under **History**, select a commit after the baseline and choose **Revert commit** to record its reversal on the current branch. Commit, stash or discard pending edits first. Later commits remain in history. If a later edit conflicts with the reversal, Folio identifies the affected document. Reverting a merge reverses its changes relative to its first parent.
+Under **History**, select a commit after the baseline and choose **Revert commit** to record its reversal on the current branch. Commit, stash or discard pending edits first. Later commits remain in history. If a later edit conflicts with the reversal, Doc-Ver identifies the affected document. Reverting a merge reverses its changes relative to its first parent.
 
 ## Document comparison and merging
 
-Word comparison covers lines, sentence changes, paragraph text, tables, media and formatting properties. Excel comparison shows worksheets, cell values, formulas and style identifiers. PowerPoint comparison shows slides, shapes, text, tables and package changes. Package-part hashes expose additional binary or structural changes. Browser previews show up to 100 extracted text changes and are intended for review. Download the original package for full Office layout fidelity.
+Word comparison covers lines, sentence changes, paragraph text, tables, media and formatting properties. Excel comparison shows worksheets, cell values, formulas and separate formatting properties. PowerPoint comparison shows slides, shapes, text, tables and package changes. Package-part hashes expose additional binary or structural changes. Browser previews show up to 100 extracted text changes and are intended for review. Download the original package for full Office layout fidelity.
 
 The merger finds a common ancestor and combines independent file changes. For compatible packages it also merges independent edits within unchanged XML structures, including Word and slide text and supported spreadsheet cells. Both original branch snapshots remain in history. Overlapping edits can be resolved by choosing the current or incoming file, choosing individual supported text changes, or supplying a document merged in the desktop editor. Changes to package structure, complex formatting, embedded media or unsupported formulas can require whole-document resolution. A successful merge records both parent commits.
 
 ## Storage and packaging
 
-The desktop stores its database, verified snapshot objects and log under `%LOCALAPPDATA%\FolioHistory`. Set `FOLIO_HOME` before launch to use a separate store. Back up the store and working folders. Byte limits are 10 MiB across versions of a logical file and 20 MiB per repository. An account can own ten remote repositories. Committed historical data continues to consume storage after a working file is removed.
+The desktop stores its database, verified snapshot objects and log under `%LOCALAPPDATA%\Doc-Ver` for new profiles; existing legacy stores are reused. Set `DOCVER_HOME` before launch to use a separate store. Back up the store and working folders. Byte limits are 10 MiB across versions of a logical file and 20 MiB per repository. An account can own ten remote repositories. Committed historical data continues to consume storage after a working file is removed.
 
 Graph object bytes default to the Django database. Set `FOLIO_GRAPH_STORAGE_DIR` to a private directory to archive graph objects through Django file storage, or configure a private storage alias in `STORAGES` and set `FOLIO_GRAPH_STORAGE_ALIAS`. Keep that alias available for previously archived objects. Archive writes run after database commit and preserve the database copy when an archive write fails. Back up the private storage together with the web database. The existing document-version download API retains its database-backed originals.
 
@@ -77,7 +80,7 @@ Build the Windows application and its installer with the project environment:
 .\venv\Scripts\python.exe build_exe.py
 ```
 
-PyInstaller builds `dist/FolioHistory/FolioHistory.exe` with its runtime directory. The build then uses the Windows .NET Framework 4.x x64 C# compiler to embed that distribution in `dist/FolioHistorySetup.exe`. Copy the setup executable to the server's `dist` directory, or set the Django `DESKTOP_INSTALLER` setting to its absolute path. The installer is unsigned.
+PyInstaller builds `dist/Doc-Ver/Doc-Ver.exe` with its runtime directory. Set `DOCVER_ISCC` to your Inno Setup compiler before running `build_exe.py`; it produces `dist/Doc-Ver-Setup.exe`. Prefer the shared builder documented above for release artifacts. Configure signing before production distribution.
 
 ## Desktop API
 
@@ -139,6 +142,6 @@ $python = Join-Path $project 'venv\Scripts\python.exe'
 $action = New-ScheduledTaskAction -Execute $python -Argument 'manage.py purge_expired_accounts' -WorkingDirectory $project
 $trigger = New-ScheduledTaskTrigger -Daily -At 2am
 $options = New-ScheduledTaskSettingsSet -StartWhenAvailable
-Register-ScheduledTask -TaskName 'Folio expired account deletion' -Action $action -Trigger $trigger -Settings $options
+Register-ScheduledTask -TaskName 'Doc-Ver expired account deletion' -Action $action -Trigger $trigger -Settings $options
 ```
 

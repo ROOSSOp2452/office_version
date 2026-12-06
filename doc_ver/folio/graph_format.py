@@ -8,8 +8,12 @@ def identity(node):
     ).hexdigest()
 
 
-def node(message, description, date, parents, files):
-    return dict(message=message, description=description, date=date, parents=parents, files=files)
+def node(message, description, date, parents, files, author_name='', author_email=''):
+    value = dict(message=message, description=description, date=date, parents=parents, files=files)
+    # Preserve identities of all pre-upgrade commits.
+    if author_name or author_email:
+        value['author'] = dict(name=author_name, email=author_email)
+    return value
 
 
 def reachable(nodes, head):

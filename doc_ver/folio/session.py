@@ -48,11 +48,23 @@ def exchange(server, fields):
     with build_opener(NoRedirect()).open(request, timeout=30) as response:
         data = json.load(response)
     if "refresh_token" in data:
-        credentials().set_password("Folio History", server, data["refresh_token"])
+        credentials().set_password("Doc-Ver", server, data["refresh_token"])
     return data
 
 
-def login(server):
+def refresh_token(server):
+    vault = credentials()
+    refresh = vault.get_password("Doc-Ver", server)
+    if not refresh:
+        refresh = vault.get_password("Folio History", server)
+        if refresh:
+            vault.set_password("Doc-Ver", server, refresh)
+            vault.delete_password("Folio History", server)
+    return refresh
+
+
+def login(server, register=False):
+    server = origin(server)
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
     codes = Queue()
@@ -74,9 +86,13 @@ def login(server):
             self.send_header("Referrer-Policy", "no-referrer")
             self.end_headers()
             self.wfile.write(
-                b'<!doctype html><html lang="en"><meta charset="utf-8"><title>Folio Desktop</title>'
-                b'<main><h1>Continue in Folio Desktop</h1><p>You can close this tab.</p>'
-                b'<a href="foliohistory://open">Open Folio Desktop</a></main></html>'
+                b'<!doctype html><html lang="en"><meta charset="utf-8"><title>Doc-Ver</title>'
+                b'<meta name="viewport" content="width=device-width,initial-scale=1">'
+                b'<style>body{font:16px/1.6 Segoe UI,sans-serif;background:#f6f8fa;color:#24292f;display:grid;place-items:center;min-height:90vh}'
+                b'main{max-width:420px;padding:40px;border:1px solid #d0d7de;border-radius:12px;background:white}a{color:#0969da}</style>'
+                b'<main><p>Doc-Ver</p><h1>Continue in Doc-Ver</h1><p>Your authorization was received. '
+                b'The application will finish signing in. You can close this tab.</p>'
+                b'<a href="docver://open">Open Doc-Ver</a></main></html>'
             )
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Callback) as callback:
@@ -84,11 +100,14 @@ def login(server):
         listener = Thread(target=callback.serve_forever, daemon=True)
         listener.start()
         try:
-            if not webbrowser.open(server + "/desktop/authorize/?" + query):
+            destination = "/desktop/authorize/?" + query
+            if register:
+                destination = "/register/?" + urlencode({"next": destination})
+            if not webbrowser.open(server + destination):
                 raise ValueError("Could not open the browser. Check your default browser and start sign-in again.")
             code = codes.get(timeout=180)
         except Empty:
-            raise ValueError("Desktop sign-in timed out. Start sign-in again in Folio Desktop.") from None
+            raise ValueError("Desktop sign-in timed out. Start sign-in again in Doc-Ver.") from None
         finally:
             callback.shutdown()
             listener.join()
@@ -96,7 +115,7 @@ def login(server):
 
 
 def saved_identity(server, username, email):
-    refresh = credentials().get_password("Folio History", server)
+    refresh = refresh_token(server)
     if not refresh:
         return {}
     if username and email:
@@ -111,18 +130,18 @@ def saved_identity(server, username, email):
 
 
 def access(server):
-    refresh = credentials().get_password("Folio History", server)
+    refresh = refresh_token(server)
     if not refresh:
         raise ValueError("Sign in to this server before synchronizing.")
     return exchange(server, dict(grant_type="refresh_token", refresh_token=refresh))["access_token"]
 
 
 def logout(server):
-    refresh = credentials().get_password("Folio History", server)
+    refresh = refresh_token(server)
     if refresh:
         try:
             exchange(server, dict(grant_type="revoke", refresh_token=refresh))
         except HTTPError as error:
             if error.code != 401:
                 raise
-        credentials().delete_password("Folio History", server)
+        credentials().delete_password("Doc-Ver", server)

@@ -121,7 +121,7 @@ def deliver(invitation, name):
     if account:
         notify(account, f"Invitation to {name}")
     # A failed mail delivery must not roll back a valid invitation; resend is supported.
-    transaction.on_commit(lambda: send_mail("Folio collaboration invitation",
+    transaction.on_commit(lambda: send_mail("Doc-Ver collaboration invitation",
         f"You have been invited to {name}. Sign in with {invitation.email} and open Dashboard > Invitations. "
         f"This invitation expires on {invitation.expires:%Y-%m-%d}.",
         settings.DEFAULT_FROM_EMAIL, [invitation.email], fail_silently=True))
@@ -182,7 +182,7 @@ def invitation_action(actor, kind, token, action):
     if action == "resend":
         item.token, item.expires = uuid.uuid4(), timezone.now() + timedelta(days=7)
         item.save()
-        deliver(item, "Folio collaboration")
+        deliver(item, "Doc-Ver collaboration")
         return item
     if action not in ("accept", "decline", "cancel"):
         raise ValidationError("Unknown invitation operation.")

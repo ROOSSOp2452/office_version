@@ -31,6 +31,7 @@ def serialize(head):
             commit.created_at.isoformat(),
             parents,
             branches.hashes(commit),
+            commit.author_name, commit.author_email,
         )
         key = identity(value)
         nodes[key], keys[commit.pk] = value, key
@@ -60,6 +61,8 @@ def import_graph(repo, remote, graph):
                 parent_commit_id=known[parents[0]] if parents else None,
                 merge_parent_id=known[parents[1]] if len(parents) > 1 else None,
                 wire_key=key,
+                author_name=value.get("author", {}).get("name", ""),
+                author_email=value.get("author", {}).get("email", ""),
             )
             Commit.objects.filter(pk=commit.pk).update(created_at=datetime.fromisoformat(value["date"]))
             before = branches.hashes(commit.parent_commit)
@@ -128,6 +131,7 @@ def index_local(repo):
                     commit.created_at.isoformat(),
                     parents,
                     branches.hashes(commit),
+                    commit.author_name, commit.author_email,
                 )
             )
             Commit.objects.filter(pk=commit.pk).update(wire_key=key)

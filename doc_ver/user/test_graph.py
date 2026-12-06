@@ -15,6 +15,32 @@ from .tests import document, PASSWORD
 
 
 class GraphIntegration(TestCase):
+    def test_registration_preserves_only_safe_desktop_destination(self):
+        from urllib.parse import urlencode
+        target = '/desktop/authorize/?challenge=' + 'a' * 43 + '&state=' + 'b' * 40 + '&port=34567'
+        values = dict(username='newwriter', email='newwriter@example.org', mobile='+919999999993',
+                      password1=PASSWORD, password2=PASSWORD)
+        result = self.client.post('/register/?' + urlencode({'next': target}), values)
+        self.assertEqual(result.url, '/login/?' + urlencode({'next': target}))
+        values.update(username='otherwriter', email='otherwriter@example.org', mobile='+919999999994')
+        result = self.client.post('/register/?next=https://untrusted.example/', values)
+        self.assertEqual(result.url, '/login/')
+
+    def test_commit_author_round_trip_and_validation(self):
+        from django.utils import timezone
+        from folio.graph_format import identity, node
+        value = node('Authored commit', '', timezone.now().isoformat(), [], {}, 'Writer', 'writer@example.org')
+        key = identity(value)
+        payload = dict(branch='authors', base=None, head=key, nodes={key: value}, objects={})
+        response = self.client.post(self.url, payload, content_type='application/json', headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        graph = self.client.get(self.url, headers=self.headers).json()
+        self.assertEqual(graph['nodes'][key]['author'], value['author'])
+        from .graph import validate_node
+        value['author'] = {'name': 123, 'email': ''}
+        with self.assertRaises(ValueError):
+            validate_node(identity(value), value, {}, {})
+
     def setUp(self):
         self.account = Account.objects.create_user(
             "writer", "writer@example.org", PASSWORD, mobile="+919888888888"
@@ -114,7 +140,7 @@ class GraphIntegration(TestCase):
                     connection.request("GET", callback.path + "?" + callback.query)
                     page = connection.getresponse()
                     self.assertEqual(page.status, 200)
-                    self.assertIn(b'href="foliohistory://open"', page.read())
+                    self.assertIn(b'href="docver://open"', page.read())
                 finally:
                     connection.close()
             return True

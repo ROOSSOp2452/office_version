@@ -68,6 +68,8 @@ services:
       dockerfile: docker/Dockerfile.windows
       args:
         PYTHON_WINDOWS_SHA256: ${PYTHON_WINDOWS_SHA256:?Set verified Python installer checksum}
+        INNO_VERSION: ${INNO_VERSION:-6.7.4}
+        INNO_SHA256: ${INNO_SHA256:?Set verified Inno Setup installer checksum}
     network_mode: none
     cpus: ${BUILD_CPUS:-1}
     mem_limit: ${BUILD_MEMORY:-3g}

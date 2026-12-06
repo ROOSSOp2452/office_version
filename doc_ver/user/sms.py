@@ -17,7 +17,7 @@ def deliver(number, code):
     parts = urlsplit(url)
     if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
         raise ImproperlyConfigured("Configure an HTTPS SMS gateway.")
-    payload = json.dumps({"to": number, "message": f"Your Folio verification code is {code}. It expires in 10 minutes."})
+    payload = json.dumps({"to": number, "message": f"Your Doc-Ver verification code is {code}. It expires in 10 minutes."})
     request = Request(url, data=payload.encode(), headers={"Content-Type": "application/json",
                       "Authorization": "Bearer " + settings.SMS_GATEWAY_TOKEN})
     with build_opener(NoRedirect()).open(request, timeout=10) as response:

@@ -69,10 +69,12 @@ class Desktop(unittest.TestCase):
 
         with TemporaryDirectory() as temp:
             prefs = QSettings(str(Path(temp) / "prefs.ini"), QSettings.Format.IniFormat)
-            with patch("folio.window.QSettings", return_value=prefs), patch.object(Window, "run_job", run_job), \
+            prefs.setValue("server", "https://docver.test")
+            with patch("folio.window.QSettings", return_value=prefs), patch.object(Window, "run_job", run_job), patch.object(Window, "graph_sync"), \
                  patch("folio.actions.QDialog.exec", return_value=1), \
                  patch("folio.actions.session.login", return_value={"username": "writer", "email": "w@example.com"}), \
                  patch("folio.actions.session.credentials") as vault, patch("folio.actions.session.logout", return_value=None):
+                vault.return_value.get_password.return_value = None
                 window = Window()
                 try:
                     self.assertEqual(window.email, "")

@@ -46,6 +46,12 @@ def register(request):
             form.add_error(None, "An account already uses one of these identifiers.")
         else:
             messages.success(request, "Account created. Sign in to continue.")
+            target = request.GET.get("next", "")
+            from django.utils.http import url_has_allowed_host_and_scheme
+            if target.startswith("/") and url_has_allowed_host_and_scheme(target, allowed_hosts={request.get_host()}):
+                from urllib.parse import urlencode
+                from django.urls import reverse
+                return redirect(reverse("login") + "?" + urlencode({"next": target}))
             return redirect("login")
     return render(request, "dashboard/account_form.html", {"form": form, "title": "Create account", "registering": True})
 

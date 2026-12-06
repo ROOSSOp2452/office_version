@@ -113,7 +113,9 @@ def scan(repo):
 
 @transaction.atomic
 def record(repo, message, expected=None, baseline=False, selected=None, description='', merge_parent=None,
-           expected_files=None, selected_lines=None):
+           expected_files=None, selected_lines=None, author_name='', author_email=''):
+    if len(author_name) > 200 or len(author_email) > 254:
+        raise ValueError("Commit author exceeds permitted limits.")
     if len(message.strip()) > 240 or len(description)>8192:
         raise ValueError("Use up to 240 characters for the summary and 8192 for the description.")
     if not message.strip():
@@ -138,7 +140,8 @@ def record(repo, message, expected=None, baseline=False, selected=None, descript
     selected_lines = selected_lines or {}
     if not selected_lines.keys() <= selected:
         raise ValueError("Select the documents containing the reviewed lines.")
-    commit = Commit.objects.create(repository=repo, commit_message=message.strip(), parent_commit=parent, description=description, merge_parent=merge_parent)
+    commit = Commit.objects.create(repository=repo, commit_message=message.strip(), parent_commit=parent, description=description, merge_parent=merge_parent,
+                                   author_name=author_name, author_email=author_email)
     for file in repo.trackedfile_set.all():
         snap = old.get(file.file_path)
         if file.file_path not in selected:

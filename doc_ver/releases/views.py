@@ -35,7 +35,7 @@ def downloads(request):
         return redirect(route)
     releases = ApplicationRelease.objects.filter(status="published").prefetch_related("artifacts").order_by("-published_at")
     return render(request, "website/downloads.html", {"releases": releases,
-        "latest": releases.filter(is_latest=True, channel="stable").first(), "title": "Download Folio History for Windows and Linux",
+        "latest": releases.filter(is_latest=True, channel="stable").first(), "title": "Download Doc-Ver for Windows and Linux",
         "description": "Download self-hosted desktop releases, checksums, installation instructions and release notes.",
         "canonical": request.build_absolute_uri("/download/"), "schema": "{}"})
 

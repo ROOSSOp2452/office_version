@@ -49,7 +49,10 @@ def validate_manifest(payload, platform, public_key=None):
         expected = f"DocVer-{platform}-x64.zip"
     elif data.get("packaging") != "onefile":
         raise ValueError("Unknown packaging format.")
-    if data.get("filename") != expected:
+    allowed = {expected}
+    if platform == "windows":
+        allowed.add("Doc-Ver.zip" if data.get("packaging") == "onedir" else "Doc-Ver-Setup.exe")
+    if data.get("filename") not in allowed:
         raise ValueError("Unsafe update filename.")
     return data
 
@@ -121,7 +124,7 @@ def show_update_dialog(window):
             return
         prompt = QMessageBox(window)
         prompt.setWindowTitle("Update available")
-        prompt.setText(f"Folio History {payload['version']} is available. Download it now?")
+        prompt.setText(f"Doc-Ver {payload['version']} is available. Download it now?")
         prompt.setInformativeText("Your local repositories and settings will be preserved. You can postpone this update.")
         prompt.setDetailedText(payload.get("release_notes", ""))
         prompt.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
@@ -130,12 +133,14 @@ def show_update_dialog(window):
             return
 
         def downloaded(path):
-            instructions = ("Save your documents and close Folio History. Then move the downloaded executable to your application folder and launch it."
+            instructions = ("Save your documents and close Doc-Ver. Then move the downloaded executable to your application folder and launch it."
                             if payload["packaging"] == "onefile" else
-                            "Save your documents and close Folio History. Extract the complete ZIP into a new application folder, then launch its executable.")
+                            "Save your documents and close Doc-Ver. Extract the complete ZIP into a new application folder, then launch its executable.")
             if sys.platform == "linux":
                 instructions += " On Linux, ensure the new launcher has executable permission (chmod +x)."
-            QMessageBox.information(window, "Verified update ready", f"Signature and SHA-256 verified.\n\n{path}\n\n{instructions}\n\nDo not delete your FolioHistory data folder.")
+            if path.name == "Doc-Ver-Setup.exe":
+                instructions = "Save your documents, close Doc-Ver, and run the downloaded installation wizard. Your repositories and history are preserved."
+            QMessageBox.information(window, "Verified update ready", f"Signature and SHA-256 verified.\n\n{path}\n\n{instructions}\n\nKeep your application data folder.")
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
 
         window.run_job(lambda: download(server, payload, settings.DATA / "updates"), downloaded, "Downloading and verifying update...")

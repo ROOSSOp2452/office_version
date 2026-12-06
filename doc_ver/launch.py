@@ -13,7 +13,10 @@ def main():
     from PySide6.QtWidgets import QApplication, QMessageBox
     from folio.window import Window
     app = QApplication(sys.argv)
-    app.setApplicationName("Folio History")
+    app.setApplicationName("Doc-Ver")
+    from pathlib import Path
+    from PySide6.QtGui import QIcon
+    app.setWindowIcon(QIcon(str(Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent / "desktop")) / ("app.ico" if getattr(sys, "frozen", False) else "docver.ico"))))
     from folio.version import VERSION
     app.setApplicationVersion(VERSION)
     lock = QLockFile(str(settings.DATA / "app.lock"))
@@ -21,7 +24,8 @@ def main():
     from hashlib import sha256
     endpoint = "folio-" + sha256(str(settings.DATA).encode()).hexdigest()[:24]
     def supported_uri(value):
-        return value == "foliohistory://open" or value.startswith("foliohistory://clone?")
+        return any(value == scheme + "://open" or value.startswith(scheme + "://clone?")
+                   for scheme in ("docver", "foliohistory"))
 
     uri = sys.argv[1] if len(sys.argv) == 2 and supported_uri(sys.argv[1]) else None
     if not lock.tryLock(0):
@@ -34,7 +38,7 @@ def main():
                 socket.waitForBytesWritten(1500)
                 socket.disconnectFromServer()
                 return 0
-        QMessageBox.information(None, "Folio History", "Another instance is using this history store.")
+        QMessageBox.information(None, "Doc-Ver", "Another instance is using this history store.")
         return 1
     logging.basicConfig(filename=settings.DATA / "folio.log", level=logging.INFO)
     try:
@@ -49,7 +53,7 @@ def main():
                 text = bytes(socket.readAll()).decode(errors="replace")
                 if len(text) < 4096 and supported_uri(text):
                     window.bring_to_front()
-                    if text.startswith("foliohistory://clone?"):
+                    if "://clone?" in text:
                         window.open_uri(text)
             socket.readyRead.connect(read_uri)
             socket.disconnected.connect(socket.deleteLater)
@@ -58,12 +62,16 @@ def main():
         server.newConnection.connect(received)
         server.listen(endpoint)
         window.show()
-        if len(sys.argv) == 2 and sys.argv[1].startswith("foliohistory://"):
+        if uri:
             from PySide6.QtCore import QTimer
             QTimer.singleShot(0,lambda:window.open_uri(sys.argv[1]))
         if "--smoke-test" in sys.argv:
             from PySide6.QtCore import QTimer
             QTimer.singleShot(600, window.close)
+        else:
+            from PySide6.QtCore import QTimer
+            from folio.onboarding import show
+            QTimer.singleShot(0, lambda: show(window))
         return app.exec()
     except Exception as error:
         logging.exception("Startup failed")
