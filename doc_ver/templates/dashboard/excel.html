@@ -1,0 +1,18 @@
+{% extends 'dashboard/base.html' %}{% load static %}{% block content %}
+<p><a href="{% url 'repository' repo.pk %}">{{ repo.name }}</a> / {{ title }}</p>
+{{ excel|json_script:'excel-data' }}
+<section id="excel-viewer" aria-label="Excel workbook comparison">
+  <div class="excel-toolbar"><label>Comparison <select id="excel-mode"><option value="unified">Unified</option><option value="split">Side by side</option></select></label>
+  <button type="button" id="excel-previous">Previous change</button><button type="button" id="excel-next">Next change</button>
+  <label>Selection <select id="excel-scope"><option>Cells</option><option>Rows</option><option>Columns</option><option>Worksheet</option><option>Workbook</option></select></label>
+  <label>Range <input id="excel-range" placeholder="B5:D10" aria-label="Cell range"></label><button type="button" id="excel-select">Select changes</button></div>
+  <p id="excel-warning"></p><pre id="excel-detail" aria-live="polite">Select a cell to inspect its value and formula.</pre>
+  <div id="excel-panes"><div class="excel-scroll" id="excel-old" aria-label="Previous workbook"><div class="excel-canvas"></div></div><div class="excel-scroll" id="excel-new" aria-label="Current workbook"><div class="excel-canvas"></div></div></div>
+  <nav id="excel-tabs" aria-label="Worksheets"></nav>
+  <p><span class="excel-added">Green: added</span> · <span class="excel-deleted">Red: deleted</span> · <span class="excel-modified">Yellow: value/formula</span> · <span class="excel-format">Blue: formatting</span> · <span class="excel-conflict">Purple: conflict</span></p>
+  <p id="excel-selection">0 changes selected</p>
+  {% if excel_restore %}<form method="post" id="excel-action" data-restore="true" action="{{ excel_restore }}">{% csrf_token %}<input type="hidden" name="selected" id="excel-selected"><input type="hidden" name="scope" id="excel-restore-scope"><input type="hidden" name="sheet" id="excel-restore-sheet"><input type="hidden" name="range" id="excel-restore-range"><input type="hidden" name="expected" value="{{ expected }}"><button>Restore selection from this version</button></form>{% endif %}
+  {% if excel_upload %}<form method="post" id="excel-action" action="{% url 'upload' repo.pk %}">{% csrf_token %}<input type="hidden" name="review" value="{{ excel_upload }}"><input type="hidden" name="selected" id="excel-selected"><button>Commit selected changes</button></form>{% endif %}
+</section>
+<link rel="stylesheet" href="{% static 'user/excel.css' %}"><script src="{% static 'user/excel.js' %}" defer></script>
+{% endblock %}

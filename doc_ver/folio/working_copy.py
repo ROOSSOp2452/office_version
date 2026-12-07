@@ -6,6 +6,31 @@ from . import branches, service, storage
 from .models import Repository, Stash
 
 
+def restore_excel_selection(repo, path, target_hash, selected, expected_hash=None, scope=None, sheet=None, ranges=()):
+    from . import excel
+    with ExitStack() as files, transaction.atomic():
+        repo = Repository.objects.select_for_update().get(pk=repo.pk)
+        service.scan(repo)
+        tracked = repo.trackedfile_set.get(file_path=path)
+        if expected_hash is not None and tracked.current_hash != expected_hash:
+            raise ValueError("The workbook changed. Review it again before discarding.")
+        if expected_hash is None and tracked.status != "Unmodified":
+            raise ValueError("Commit or discard pending workbook edits before restoring historical cells.")
+        current = storage.load(tracked.current_hash) if tracked.current_hash else None
+        target = storage.load(target_hash) if target_hash else None
+        wanted = {(r[1], r[2]) for r in selected}
+        delta = excel.compare(current, target)
+        chosen = [r for r in delta if (r[1], r[2]) in wanted]
+        if scope:
+            chosen = excel.scoped_changes(delta, scope, sheet, ranges)
+        if not chosen:
+            return
+        restored = excel.select(current, target, chosen)
+        old = {path: tracked.current_hash} if current else {}
+        new = {path: storage.store(restored)} if restored else {}
+        files.enter_context(branches.update_documents(repo, old, new))
+
+
 def selected_changes(repo, selected, expected, head_id, *, stash=False):
     with ExitStack() as files, transaction.atomic():
         repo = Repository.objects.select_for_update().get(pk=repo.pk)

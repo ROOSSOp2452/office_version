@@ -92,8 +92,17 @@ class Comparison(QWidget):
         navigation.addStretch()
         navigation.addWidget(button("Previous change", lambda: self.navigate(-1)))
         navigation.addWidget(button("Next change", lambda: self.navigate(1)))
-        layout.addLayout(navigation)
+        self.navigation = QWidget()
+        self.navigation.setLayout(navigation)
+        layout.addWidget(self.navigation)
         layout.addWidget(self.grid, 3)
+        from .excel_view import ExcelView
+        self.excel = ExcelView(staging, self)
+        self.excel.hide()
+        self.excel.staged.connect(self.stage_excel)
+        self.excel.unstaged.connect(self.unstage_excel)
+        self.excel.restoreSelected.connect(self.restore_excel)
+        layout.addWidget(self.excel, 3)
         self.rows = []
         self.files.currentRowChanged.connect(self.select)
         self.model.lineToggled.connect(self.toggle_line)
@@ -101,6 +110,9 @@ class Comparison(QWidget):
             self.files.itemChanged.connect(self.file_checked)
 
     def navigate(self, direction):
+        if self.excel.isVisible():
+            self.excel.navigate(direction)
+            return
         if not self.model.lines:
             return
         current = self.grid.currentIndex().row()
@@ -113,6 +125,9 @@ class Comparison(QWidget):
                 break
 
     def side_by_side(self):
+        if self.excel.isVisible():
+            self.excel.mode.setCurrentIndex(1)
+            return
         from PySide6.QtWidgets import QDialog, QTextBrowser
         from .text_diff import html_diff
         from html import escape
@@ -186,6 +201,21 @@ class Comparison(QWidget):
 
     def select(self, index):
         diff = self.rows[index]["pending"] if 0 <= index < len(self.rows) else []
+        is_excel = 0 <= index < len(self.rows) and self.rows[index]["file_path"].lower().endswith(".xlsx")
+        self.grid.setVisible(not is_excel)
+        self.navigation.setVisible(not is_excel)
+        self.excel.setVisible(is_excel)
+        if is_excel:
+            from . import storage
+            row = self.rows[index]
+            self.excel.restore_button.setEnabled(row["status"] != "Conflict")
+            try:
+                self.excel.display(storage.load(row["before_hash"]) if row.get("before_hash") else None,
+                                   storage.load(row["current_hash"]) if row.get("current_hash") else None, diff)
+            except (ValueError, OSError, KeyError) as error:
+                self.excel.hide()
+                self.grid.show()
+                QMessageBox.warning(self, "Excel preview", str(error))
         counts = Counter(f"{kind.lower()} {action.lower()}" for action, kind, *_ in diff)
         summary = ("  ·  ".join(f"{n} {label}" for label,n in counts.items()) or
                              ("No line, table or media differences." if index >= 0 else "No changes"))
@@ -207,6 +237,50 @@ class Comparison(QWidget):
                 full = self.files.item(index).checkState() == Qt.CheckState.Checked
                 checked = self.partial.get(path, {tuple(r) for r in diff if full and r[1] == "Line"})
         self.model.show_rows(visible, checked)
+
+    def stage_excel(self, selected):
+        if not selected:
+            return
+        index = self.files.currentRow()
+        row = self.rows[index]
+        from . import excel, storage
+        try:
+            excel.select(storage.load(row["before_hash"]) if row.get("before_hash") else None,
+                         storage.load(row["current_hash"]) if row.get("current_hash") else None, selected)
+        except ValueError as error:
+            QMessageBox.warning(self, "Stage Excel changes", str(error))
+            return
+        self.partial[row["file_path"]] = self.partial.get(row["file_path"], set()) | set(selected)
+        self.files.item(index).setCheckState(Qt.CheckState.PartiallyChecked)
+
+    def restore_excel(self, selected):
+        row = self.rows[self.files.currentRow()]
+        window = self.window()
+        target = row.get("before_hash") if self.staging else row.get("current_hash")
+        scope = self.excel.scope.currentText().replace("Selected ", "").title()
+        sheet = self.excel.names[self.excel.tabs.currentIndex()]
+        ranges = [(box.top(), box.left(), box.bottom(), box.right())
+                  for box in self.excel.tables[1].selectionModel().selection()]
+        if not ranges and scope not in ("Worksheet", "Workbook"):
+            return
+        from .working_copy import restore_excel_selection
+        window.run_job(lambda: restore_excel_selection(window.repo, row["file_path"], target, selected,
+                                                       row.get("current_hash") if self.staging else None, scope, sheet, ranges),
+                       lambda result: setattr(window, "next_scan", 0), "Restoring Excel selection…")
+
+    def unstage_excel(self, selected):
+        index = self.files.currentRow()
+        row = self.rows[index]
+        path = row["file_path"]
+        item = self.files.item(index)
+        current = self.partial.get(path, {tuple(r) for r in row["pending"]} if item.checkState() == Qt.CheckState.Checked else set())
+        remaining = current - set(selected)
+        if remaining:
+            self.partial[path] = remaining
+            item.setCheckState(Qt.CheckState.PartiallyChecked)
+        else:
+            self.partial.pop(path, None)
+            item.setCheckState(Qt.CheckState.Unchecked)
 
     def detail(self, index):
         source = self.model.lines[index.row()][0]
@@ -731,7 +805,10 @@ class Window(DesktopActions, QMainWindow):
                 "file").prefetch_related("documentchange_set").order_by("file__file_path")
             rows = []
             for entry in entries:
+                previous = service.manifest(c.parent_commit).get(entry.previous_path or entry.file.file_path)
                 rows.append(dict(file_path=entry.file.file_path, previous_path=entry.previous_path,
+                                 before_hash=previous.content_hash if previous else "",
+                                 current_hash=entry.snapshot.content_hash if entry.snapshot else "",
                                  status=entry.change_type, pending=[
                                      (change.change_type, change.element_type, change.element_location,
                                       change.old_content, change.new_content)

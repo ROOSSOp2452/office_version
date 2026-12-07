@@ -299,13 +299,28 @@ class DesktopActions:
             dialog.resize(900, 500)
             layout = QVBoxLayout(dialog)
             comparison = Comparison()
+            excel_conflicts = set()
+            if path.lower().endswith(".xlsx") and old and new:
+                ancestor_ids = {c.pk for c in branches.history(left)}
+                ancestor = next((c for c in branches.history(right) if c.pk in ancestor_ids), None)
+                base_snapshot = service.manifest(ancestor).get(path)
+                if base_snapshot:
+                    original = storage.load(base_snapshot.content_hash)
+                    current_changes = {(r[1], r[2]): r[4] for r in compare_file(path, original, old)}
+                    excel_conflicts = {(r[1], r[2]) for r in compare_file(path, original, new)
+                                       if (r[1], r[2]) in current_changes and current_changes[r[1], r[2]] != r[4]}
+            comparison_rows = compare_file(path, old, new)
+            for row in comparison_rows:
+                if (row[1], row[2]) in excel_conflicts:
+                    row[0] = "Conflict"
             comparison.display(
                 [
                     dict(
                         file_path=path,
                         previous_path="",
                         status="Conflict",
-                        pending=compare_file(path, old, new),
+                        before_hash=ours or "", current_hash=theirs or "",
+                        pending=comparison_rows,
                     )
                 ]
             )
@@ -341,12 +356,17 @@ class DesktopActions:
                         self,
                         "Resolve text change",
                         f"{part}, element {index}\nBase: {original}\nCurrent: {current}\nIncoming: {incoming}",
-                        ["Current", "Incoming"],
+                        ["Current", "Incoming", "Manual value"] if path.lower().endswith(".xlsx") else ["Current", "Incoming"],
                         0,
                         False,
                     )
                     if not ok:
                         raise InterruptedError()
+                    if label == "Manual value":
+                        value, ok = QInputDialog.getText(self, "Resolve Excel cell", "Value (prefix = for formula, apostrophe for text)")
+                        if not ok:
+                            raise InterruptedError()
+                        return value
                     return current if label == "Current" else incoming
 
                 try:

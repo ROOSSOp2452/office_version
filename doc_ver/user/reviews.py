@@ -27,6 +27,20 @@ def content(repo, digest):
 def preview(request, pk, key):
     repo = service.access(request.user, pk)
     data = content(repo, key)
+    from io import BytesIO
+    from zipfile import ZipFile
+    with ZipFile(BytesIO(data)) as archive:
+        is_excel = "xl/workbook.xml" in archive.namelist()
+    if is_excel:
+        from folio import excel
+        before = content(repo, request.GET.get("before")) if request.GET.get("before") else None
+        conflicts = []
+        if before and request.GET.get("base"):
+            base = content(repo, request.GET["base"])
+            ours = {(r[1], r[2]): r[4] for r in excel.compare(base, before)}
+            conflicts = [r[2] for r in excel.compare(base, data) if (r[1], r[2]) in ours and ours[r[1], r[2]] != r[4]]
+        return render(request, "dashboard/excel.html", dict(repo=repo, title="Excel preview",
+            excel=dict(before=excel.preview(before), after=excel.preview(data), changes=excel.compare(before, data) if before else [], conflicts=conflicts)))
     return render(
         request,
         "dashboard/preview.html",
@@ -76,6 +90,7 @@ def merge_plan(repo, g, review):
                 conflicts.append(
                     {
                         "path": path,
+                        "excel": path.lower().endswith(".xlsx"),
                         "current": b,
                         "incoming": c,
                         "base": a,
@@ -169,6 +184,8 @@ def review(request, pk):
 
                             def resolve(part, pos, original, current, incoming):
                                 pick = request.POST.get(f"element{index}-{part}-{pos}")
+                                if pick == "manual" and conflict["excel"]:
+                                    return request.POST.get(f"manual{index}-{part}-{pos}", "")
                                 if pick not in ("current", "incoming"):
                                     raise ValidationError("Choose a side for every text conflict.")
                                 return current if pick == "current" else incoming
@@ -180,6 +197,8 @@ def review(request, pk):
                                 content(repo, conflict["incoming"]),
                                 resolve,
                             )
+                            if data is None:
+                                raise ValidationError("The replacement needs dependent Excel changes. Choose a complete version or merge in a spreadsheet editor.")
                             digest = sha256(data).hexdigest()
                             result[conflict["path"]] = digest
                             blobs[digest] = base64.b64encode(data).decode()

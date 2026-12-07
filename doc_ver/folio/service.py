@@ -27,8 +27,13 @@ def manifest(commit):
 
 
 def changes(repo):
-    return list(repo.trackedfile_set.exclude(status="Unmodified").order_by("file_path").values(
+    rows = list(repo.trackedfile_set.exclude(status="Unmodified").order_by("file_path").values(
         "file_path", "status", "current_hash", "previous_path", "pending"))
+    base = manifest(current_branch(repo).head)
+    for row in rows:
+        snapshot = base.get(row["previous_path"] or row["file_path"])
+        row["before_hash"] = snapshot.content_hash if snapshot else ""
+    return rows
 
 
 def storage_usage(repo, filename=None):
@@ -88,7 +93,10 @@ def scan(repo):
         row = tracked.get(path)
         if row and (row.status, row.current_hash, row.previous_path) == (state, key, previous):
             # Refresh cached text comparisons produced by the paragraph-based app.
-            if not any(change[1] == "Paragraph" for change in row.pending):
+            legacy_excel = path.lower().endswith(".xlsx") and any(
+                change[1] == "Package part" and change[2].startswith(("xl/worksheets/", "xl/styles", "xl/sharedStrings"))
+                for change in row.pending)
+            if not legacy_excel and not any(change[1] == "Paragraph" for change in row.pending):
                 continue
         diff = []
         if key != old_key:
@@ -151,10 +159,17 @@ def record(repo, message, expected=None, baseline=False, selected=None, descript
         if file.status == "Unmodified" and not snap:
             continue
         if file.file_path in selected_lines:
-            if file.status not in ("Modified", "Untracked", "Deleted") or not file.file_path.lower().endswith(".docx"):
+            if file.status not in ("Modified", "Untracked", "Deleted") or not file.file_path.lower().endswith((".docx", ".xlsx")):
                 raise ValueError("Select the whole file for this type of change.")
             before = storage.load(snap.content_hash) if snap else None
-            staged = stage_lines(before, file.pending, selected_lines[file.file_path])
+            if file.file_path.lower().endswith(".xlsx"):
+                from .excel import select
+                staged = select(before, storage.load(file.current_hash) if file.current_hash else None,
+                                selected_lines[file.file_path])
+            else:
+                staged = stage_lines(before, file.pending, selected_lines[file.file_path])
+            if staged is None:
+                raise ValueError("Select the entire file to delete a workbook.")
             file.current_hash = storage.store(staged)
             if file.status == "Deleted":
                 file.status = "Modified"
@@ -205,7 +220,7 @@ def compare_commits(left, right):
         last = b[path].content_hash if path in b else ""
         if first != last:
             state = "Modified" if first and last else "Added" if last else "Deleted"
-            rows.append(dict(file_path=path, status=state, previous_path="",
+            rows.append(dict(file_path=path, status=state, previous_path="", before_hash=first, current_hash=last,
                              pending=compare_file(path, storage.load(first) if first else None,
                                              storage.load(last) if last else None)))
     return rows

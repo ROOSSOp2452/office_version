@@ -93,6 +93,9 @@ def units(data, suffix):
 
 def compare_file(path, before, after):
     suffix = Path(path).suffix.lower()
+    if suffix == ".xlsx":
+        from .excel import compare as compare_excel
+        return compare_excel(before, after)
     if suffix == ".docx":
         rows = [row for row in compare(before, after) if row[1] != "Table"]
         def cells(data):

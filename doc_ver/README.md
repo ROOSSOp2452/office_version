@@ -145,3 +145,50 @@ $options = New-ScheduledTaskSettingsSet -StartWhenAvailable
 Register-ScheduledTask -TaskName 'Doc-Ver expired account deletion' -Action $action -Trigger $trigger -Settings $options
 ```
 
+## Excel workbook review
+
+XLSX files use a sparse spreadsheet viewer in desktop changes/history and web
+version/branch previews. Worksheet tabs, saved dimensions, merged cells, fonts,
+fills, borders, alignment, saved formula results, and common number formats are
+shown in unified or synchronized side-by-side views. Select a cell for its value
+and formula, or use change navigation. The web viewer paints only the viewport;
+the desktop viewer uses a virtual Qt table model.
+
+Desktop selections can be staged or discarded by cell, range, row, column,
+worksheet, or workbook. Historical selections can be restored into a clean
+working workbook. Excel uploads on the web first open a review; selected changes
+are committed against the reviewed head. Historical web selections create a new
+restore commit. The original uploaded file retains any changes omitted from a
+selective web commit; upload it again to review those remaining changes.
+
+Excel comparisons and merges use `folio/excel.py`. Independent cell edits merge
+through the existing branch workflow. Conflicting values can be resolved by
+choosing either side or entering a manual value (prefix `=` for formulas or an
+apostrophe to force text). Selective operations patch OOXML parts rather than
+re-saving the workbook through openpyxl, preserving unrelated package contents.
+
+Supported boundaries:
+
+- Row and column shifts require unambiguous unchanged anchors. Worksheet renames
+  require a unique content match; ambiguous changes remain additions/deletions.
+- Structural changes, shared/array formulas, changed calculation chains, and
+  unsupported dependencies require the complete workbook. These operations are
+  refused for partial selections rather than guessing how references should move.
+- Excel calculates formulas; previews show saved cached results, which may be
+  blank. Partial snapshots request full recalculation when opened in Excel.
+- Charts, drawings, pivots, external links, conditional formatting, and custom
+  number formats are not fully rendered. File contents are retained, and changed
+  unsupported parts are surfaced in the comparison. Common number formats and
+  explicit cell styles are rendered; this is not an Excel calculation engine.
+- Editor monitoring applies to the local desktop working copy. Browser users
+  upload saved workbooks or synchronize them through the desktop application.
+
+Validation commands (from `doc_ver`):
+
+```text
+python -m unittest tests.test_excel tests.test_excel_workflow tests.test_granular tests.test_desktop
+python -m unittest tests.test_workflow tests.test_office_branches
+python manage.py test user --noinput
+python tests/excel_browser_check.py
+```
+
