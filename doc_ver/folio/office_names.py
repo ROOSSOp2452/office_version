@@ -1,7 +1,7 @@
 import re
 from pathlib import PureWindowsPath
 
-OFFICE_SUFFIXES = {".docx", ".xlsx", ".pptx"}
+OFFICE_SUFFIXES = {".docx", ".xlsx", ".xlsm", ".pptx"}
 
 
 def safe_folder(folder):

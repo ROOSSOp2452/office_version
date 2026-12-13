@@ -1,4 +1,6 @@
 from django.contrib import admin
+from django.urls import reverse
+from django.utils.html import format_html
 from .models import ApplicationRelease, ReleaseArtifact, BuildJob, DownloadLog, ReleaseActivity
 
 
@@ -13,5 +15,21 @@ class ReadOnlyAdmin(admin.ModelAdmin):
         return False
 
 
-for model in (ApplicationRelease, ReleaseArtifact, BuildJob, DownloadLog, ReleaseActivity):
+@admin.register(ApplicationRelease)
+class ReleaseAdmin(ReadOnlyAdmin):
+    list_display = ("version", "channel", "status", "is_latest", "manage_release")
+    list_filter = ("status", "channel")
+
+    @admin.display(description="Release controls")
+    def manage_release(self, obj):
+        return format_html('<a href="{}">Build, validate and publish</a>', reverse("release_detail", args=[obj.pk]))
+
+
+@admin.register(BuildJob)
+class BuildAdmin(ReadOnlyAdmin):
+    list_display = ("id", "release", "platform", "status", "source_commit", "started_at")
+    list_filter = ("status", "platform")
+
+
+for model in (ReleaseArtifact, DownloadLog, ReleaseActivity):
     admin.site.register(model, ReadOnlyAdmin)

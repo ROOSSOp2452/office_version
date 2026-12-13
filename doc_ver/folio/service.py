@@ -159,10 +159,10 @@ def record(repo, message, expected=None, baseline=False, selected=None, descript
         if file.status == "Unmodified" and not snap:
             continue
         if file.file_path in selected_lines:
-            if file.status not in ("Modified", "Untracked", "Deleted") or not file.file_path.lower().endswith((".docx", ".xlsx")):
+            if file.status not in ("Modified", "Untracked", "Deleted") or not file.file_path.lower().endswith((".docx", ".xlsx", ".xlsm")):
                 raise ValueError("Select the whole file for this type of change.")
             before = storage.load(snap.content_hash) if snap else None
-            if file.file_path.lower().endswith(".xlsx"):
+            if file.file_path.lower().endswith((".xlsx", ".xlsm")):
                 from .excel import select
                 staged = select(before, storage.load(file.current_hash) if file.current_hash else None,
                                 selected_lines[file.file_path])

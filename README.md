@@ -8,12 +8,17 @@ point is `launch.py`, with PySide6 UI, a local Django/SQLite store, watchdog fil
 monitoring, Office document parsers, and existing remote authentication/sync.
 The web project retains its accounts, repositories, dashboard and public website.
 
-This implementation adds PostgreSQL-backed release records, a sequential trusted
-Ubuntu host worker, on-demand Wine/Windows and native Linux Docker builders,
+This implementation uses release records in the existing host database, a sequential trusted
+Ubuntu host worker, one Docker image with Wine/Windows and native Linux Python,
 persistent artifacts, administrator publication controls, Nginx downloads and
 Ed25519-verified desktop updates. No external build, release or storage service is
 used. Initial image preparation downloads base images, Python and packages from
 their upstream registries; runtime builds have networking disabled.
+
+Docker is exclusive to desktop builds. Django, Gunicorn, Nginx and the database
+remain independent host services. Each job records a full source commit and an
+immutable builder image; the base URL from `.env` is embedded during packaging.
+The sample URL is explicitly local until you configure the production HTTPS origin.
 
 See [Ubuntu deployment and operations](docs/self-hosted-releases.md) for setup,
 signing, builds, acceptance testing, rollback, retention and troubleshooting.

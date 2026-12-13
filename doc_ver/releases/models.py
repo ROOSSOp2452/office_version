@@ -54,6 +54,8 @@ class BuildJob(models.Model):
     release = models.ForeignKey(ApplicationRelease, on_delete=models.CASCADE, related_name="jobs")
     platform = models.CharField(max_length=8, choices=PLATFORMS)
     source_commit = models.CharField(max_length=40, validators=[RegexValidator(r"\A[0-9a-f]{40}\Z")])
+    builder_image = models.CharField(max_length=255, blank=True)
+    server_url = models.URLField(blank=True)
     packaging = models.CharField(max_length=8, default="onefile", choices=[("onefile", "Single file"), ("onedir", "Directory archive")])
     status = models.CharField(max_length=12, choices=STATES, default="queued", db_index=True)
     started_at = models.DateTimeField(null=True)

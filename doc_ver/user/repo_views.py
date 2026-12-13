@@ -156,7 +156,7 @@ def upload(request, pk):
         if not file:
             raise ValidationError("Choose a document.")
         name = (request.POST.get("folder", "").strip() + "/" if request.POST.get("folder", "").strip() else "") + file.name
-        if name.lower().endswith(".xlsx"):
+        if name.lower().endswith((".xlsx", ".xlsm")):
             from .packages import validate_package
             data = file.read(settings.DOCUMENT_BYTES+1)
             validate_package(name, data)
@@ -202,7 +202,7 @@ def version_action(request, pk, version_id, action):
     if action == "changes":
         previous = Version.objects.filter(file_id=file_id, pk__lt=version_id).order_by("-pk").first()
         before = previous.data if previous else None
-        if version.file.file_name.lower().endswith(".xlsx"):
+        if version.file.file_name.lower().endswith((".xlsx", ".xlsm")):
             from folio import excel
             head = Version.objects.filter(file_id=file_id).order_by("-pk").first()
             return render(request, "dashboard/excel.html", dict(repo=repo, title=version.file.file_name,

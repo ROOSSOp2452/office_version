@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
 
 from django.contrib import admin
+from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
 from django.urls import reverse
 
@@ -24,6 +25,25 @@ class Metadata(HTMLParser):
 class WebsiteTests(TestCase):
     data = {"full_name": "Alex Smith", "email": "alex@example.com", "subject": "Office files",
             "inquiry_type": "product", "message": "Which file formats can I compare?"}
+
+    def test_signed_in_navigation_to_public_pages(self):
+        account = get_user_model().objects.create_user(
+            "website-reader", "reader@example.com", mobile="+919111111119")
+        self.client.force_login(account)
+        response = self.client.get(reverse("dashboard"))
+        self.assertEqual(response.status_code, 200)
+        tags = Metadata(response.content.decode()).tags
+        links = {attrs.get("href") for tag, attrs in tags if tag == "a"}
+        for name in ("home", "about", "contact"):
+            with self.subTest(page=name):
+                self.assertIn(reverse(name), links)
+                page = self.client.get(reverse(name))
+                self.assertTemplateUsed(page, f"website/{name}.html")
+                self.assertContains(page, f'href="{reverse("dashboard")}"')
+                self.assertTrue(page.wsgi_request.user.is_authenticated)
+        self.assertIn(reverse("desktop_download"), links)
+        self.assertIn(reverse("desktop_download_linux"), links)
+        self.assertNotIn(reverse("desktop_download_select"), links)
 
     def test_public_pages_and_metadata(self):
         titles = set()

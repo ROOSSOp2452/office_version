@@ -16,6 +16,9 @@ from django.core.management.utils import get_random_secret_key
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+# Shared folio services must never initialize a repository in internal storage.
+# This is server storage, independent of the desktop user's profile/settings.
+DATA = Path(os.getenv("DOCVER_INTERNAL_STORAGE", str(BASE_DIR / "internal-history"))).resolve()
 
 
 # Quick-start development settings - unsuitable for production
@@ -213,11 +216,14 @@ if os.getenv("POSTGRES_HOST"):
         "PASSWORD": os.environ["POSTGRES_PASSWORD"], "CONN_MAX_AGE": 60}}
 MEDIA_ROOT = Path(os.getenv("DOCVER_MEDIA_ROOT", str(BASE_DIR / "media")))
 STATIC_ROOT = Path(os.getenv("DOCVER_STATIC_ROOT", str(STATIC_ROOT)))
-RELEASE_ROOT = Path(os.getenv("RELEASE_ROOT", str(BASE_DIR.parent / "release_storage")))
+RELEASE_ROOT = Path(os.getenv("RELEASE_ROOT", "/opt/docver/data/releases"))
 BUILD_LOG_ROOT = Path(os.getenv("BUILD_LOG_ROOT", str(BASE_DIR.parent / "build_logs")))
 BUILD_WORK_ROOT = Path(os.getenv("BUILD_WORK_ROOT", str(BASE_DIR.parent / "build_work")))
 BUILD_CACHE_ROOT = Path(os.getenv("BUILD_CACHE_ROOT", str(BASE_DIR.parent / "build_cache")))
 RELEASE_SOURCE_COMMIT = os.getenv("RELEASE_SOURCE_COMMIT", "")
+BUILD_SOURCE_REPOSITORY = Path(os.getenv("BUILD_SOURCE_REPOSITORY", str(BASE_DIR.parent)))
+BUILD_IMAGE = os.getenv("BUILD_IMAGE", "")  # Immutable local sha256 image ID or registry digest.
+DOCVER_SERVER_URL = os.getenv("DOCVER_SERVER_URL", "")
 RELEASE_RETENTION = int(os.getenv("RELEASE_RETENTION", "5"))
 RELEASE_SIGNING_KEY = os.getenv("RELEASE_SIGNING_KEY", "")
 RELEASE_REQUIRE_SIGNATURE = os.getenv("RELEASE_REQUIRE_SIGNATURE", "1") == "1"

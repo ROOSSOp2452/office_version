@@ -1,0 +1,4 @@
+*
+!Dockerfile
+!requirements.desktop.txt
+!builder-entrypoint.sh

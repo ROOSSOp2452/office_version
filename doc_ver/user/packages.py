@@ -13,6 +13,7 @@ from folio.office_names import safe_document_name, safe_folder
 FORMATS = {
     ".docx": ("word/document.xml", "wordprocessingml.document", "document", "wordprocessingml"),
     ".xlsx": ("xl/workbook.xml", "spreadsheetml.sheet", "workbook", "spreadsheetml"),
+    ".xlsm": ("xl/workbook.xml", "ms-excel.sheet.macroEnabled", "workbook", "spreadsheetml"),
     ".pptx": ("ppt/presentation.xml", "presentationml.presentation", "presentation", "presentationml"),
 }
 
@@ -27,7 +28,7 @@ def xml(data):
 def validate_package(name, data):
     folder, _, leaf = name.rpartition("/")
     if not safe_folder(folder) or name.startswith("/") or not safe_document_name(leaf):
-        raise ValidationError("Choose a DOCX, XLSX or PPTX with a valid filename.")
+        raise ValidationError("Choose a DOCX, XLSX, XLSM or PPTX with a valid filename.")
     if len(data) > settings.DOCUMENT_BYTES:
         raise ValidationError("Document storage limit exceeded.")
     main, kind, root, schema = FORMATS[Path(name).suffix.lower()]
@@ -45,6 +46,8 @@ def validate_package(name, data):
             if types.tag != "{http://schemas.openxmlformats.org/package/2006/content-types}Types":
                 raise ValueError()
             mime = f"application/vnd.openxmlformats-officedocument.{kind}.main+xml"
+            if Path(name).suffix.lower() == ".xlsm":
+                mime = "application/vnd.ms-excel.sheet.macroEnabled.main+xml"
             if not any(p.get("PartName") == "/" + main and p.get("ContentType") == mime for p in types):
                 raise ValueError()
             rels = xml(package.read("_rels/.rels"))

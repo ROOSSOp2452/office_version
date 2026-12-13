@@ -103,6 +103,10 @@ class Comparison(QWidget):
         self.excel.unstaged.connect(self.unstage_excel)
         self.excel.restoreSelected.connect(self.restore_excel)
         layout.addWidget(self.excel, 3)
+        from .office_view import OfficeView
+        self.office = OfficeView(self)
+        self.office.hide()
+        layout.addWidget(self.office, 4)
         self.rows = []
         self.files.currentRowChanged.connect(self.select)
         self.model.lineToggled.connect(self.toggle_line)
@@ -201,7 +205,19 @@ class Comparison(QWidget):
 
     def select(self, index):
         diff = self.rows[index]["pending"] if 0 <= index < len(self.rows) else []
-        is_excel = 0 <= index < len(self.rows) and self.rows[index]["file_path"].lower().endswith(".xlsx")
+        is_excel = 0 <= index < len(self.rows) and self.rows[index]["file_path"].lower().endswith((".xlsx", ".xlsm"))
+        row = self.rows[index] if 0 <= index < len(self.rows) else {}
+        suffix = Path(row.get("file_path", "")).suffix.lower()
+        is_office = suffix in (".docx", ".pptx") and bool(row.get("before_hash") or row.get("current_hash"))
+        self.office.setVisible(is_office)
+        if is_office:
+            from . import storage
+            try:
+                self.office.display(suffix,
+                    storage.load(row["before_hash"]) if row.get("before_hash") else None,
+                    storage.load(row["current_hash"]) if row.get("current_hash") else None, diff)
+            except (ValueError, OSError) as error:
+                self.office.info.setText(f"Preview unavailable: {error}")
         self.grid.setVisible(not is_excel)
         self.navigation.setVisible(not is_excel)
         self.excel.setVisible(is_excel)
@@ -210,7 +226,7 @@ class Comparison(QWidget):
             row = self.rows[index]
             self.excel.restore_button.setEnabled(row["status"] != "Conflict")
             try:
-                self.excel.display(storage.load(row["before_hash"]) if row.get("before_hash") else None,
+                self.excel.display_async(storage.load(row["before_hash"]) if row.get("before_hash") else None,
                                    storage.load(row["current_hash"]) if row.get("current_hash") else None, diff)
             except (ValueError, OSError, KeyError) as error:
                 self.excel.hide()

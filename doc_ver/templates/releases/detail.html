@@ -5,8 +5,9 @@
 <p>{{ release.channel }} · {{ release.status }}{% if release.is_latest %} · Latest{% endif %}</p><div>{{ release.notes|linebreaks }}</div>
 <div class="card card-body"><h2>Build</h2><form method="post" class="release-actions">{% csrf_token %}
 <label>Platform <select name="platform"><option value="both">Both</option><option value="windows">Windows</option><option value="linux">Linux</option></select></label>
-<label>Packaging <select name="packaging"><option value="onefile">Single file</option><option value="onedir">Directory ZIP</option></select></label>
-<button name="action" value="build" class="btn btn-primary">Queue build</button><button name="action" value="retry" class="btn btn-outline-primary">Retry failed/cancelled build</button></form>
+<label>Windows payload <select name="packaging"><option value="onedir">Directory bundle (recommended)</option><option value="onefile">Single executable</option></select></label>
+<p>Windows downloads use a setup wizard. Linux downloads use a ZIP bundle.</p>
+<button name="action" value="build" class="btn btn-primary">Queue build</button><button name="action" value="retry" class="btn btn-outline-primary">Retry / rebuild draft</button></form>
 {% for job in release.jobs.all %}<article><h3>{{ job.platform }} · {{ job.status }}</h3><p>Commit: {{ job.source_commit }} · Started: {{ job.started_at|default:'Pending' }} · Duration: {{ job.duration|default:'—' }}</p><p>{{ job.error }}</p>
 <a href="{% url 'release_logs' job.pk %}" target="_blank" rel="noopener">View current log tail</a>
 <details class="live-build" data-url="{% url 'release_logs' job.pk %}"><summary>Monitor build log · <span>{{ job.status }}</span></summary><pre class="release-log" aria-live="off">Open to load the log. Updates every five seconds.</pre></details>

@@ -39,7 +39,7 @@ def merge_text(base, current, incoming):
 def merge_package(path, base, current, incoming, choose=None):
     """Merge independent text edits only when the package structure stays identical."""
 
-    if path.lower().endswith(".xlsx"):
+    if path.lower().endswith((".xlsx", ".xlsm")):
         from .excel import merge
         return merge(base, current, incoming, choose)
     prefix = {

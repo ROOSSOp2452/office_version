@@ -90,7 +90,7 @@ def merge_plan(repo, g, review):
                 conflicts.append(
                     {
                         "path": path,
-                        "excel": path.lower().endswith(".xlsx"),
+                        "excel": path.lower().endswith((".xlsx", ".xlsm")),
                         "current": b,
                         "incoming": c,
                         "base": a,

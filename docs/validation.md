@@ -1,5 +1,50 @@
 # Implementation validation
 
+## Unified Docker architecture — 2026-12-12
+
+The new architecture is implemented in source. Docker/native artifact acceptance
+and live production verification remain outstanding; historical artifacts below
+do **not** validate the new builder.
+
+| Check | Result |
+| --- | --- |
+| Django system checks | Passed |
+| Migration drift (`makemigrations --check --dry-run`) | No changes detected |
+| Complete web/API suite with file-backed SQLite | 85 tests passed, including quota concurrency |
+| Complete desktop suite, separate offscreen process | 51 tests passed, including Excel workflows and both author-migration upgrade paths |
+| Installed Python dependency integrity (`pip check`) | Passed |
+| Shell syntax of entrypoint/image preparation/host command wrappers | Passed |
+| Python compilation of changed build/worker code | Passed |
+| Git unmerged entries | None; pre-existing staged author migration preserved |
+| Docker Engine availability | Not available in this workspace; Ubuntu 24.04 WSL has a Podman compatibility shim |
+| New Windows/Linux artifact generation | Not executed; requires Docker Engine and verified image/installer inputs |
+| Actual Windows installer and Ubuntu application acceptance | Not executed for this architecture; scripts/instructions supplied |
+| Live production website | Not accessed or modified; web/API regression suite passed |
+
+The initial web test run failed at the duplicate folio 0006 migration leaves.
+Both historical branches are retained with guarded column creation and a merge
+migration. Dedicated tests exercise upgrades from each branch while preserving
+author data. The server now defines its internal storage path explicitly; tests
+retain the prohibition on repositories inside that store or its ancestors.
+
+Release worker tests simulate containers; they cover success, retry, cancellation,
+timeouts, disk pressure, immutable inputs, authorization, archive validation and
+cleanup. They are not evidence that Wine or PyInstaller has generated a working
+artifact. No native build was substituted for the required Docker-only pipeline.
+
+Deployment must configure the Ubuntu image digest, APT snapshot, verified Windows
+Python installer hash, resulting builder image ID, reviewed source commit and
+host database environment. The public update key remains an empty placeholder;
+configure it and the private host manifest signer before production publication.
+Executable signing is optional and signs the outer installer via a host-owned hook.
+The requested local base URL is explicit in `.env.example`; remote production URLs
+must use HTTPS. No server credentials are copied into desktop builds.
+
+See [deployment and exact release commands](self-hosted-releases.md).
+The final `scripts/test-all.py` run exited successfully: 136 tests passed in total.
+The local log is `build_work/architecture-tests.log`. See the
+[complete file inventory and migration summary](build-architecture-changes.md).
+
 ## Desktop improvements — 2026-12-06
 
 | Check | Result |

@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+# Fail before executing source built against a different dependency contract.
+cmp /source/docker/requirements.desktop.txt /opt/locks/requirements.desktop.txt
+export HOME=/tmp
+export DOCVER_SOURCE_ROOT=/source
+export DOCVER_OUTPUT_DIR=/output
+export PYINSTALLER_CONFIG_DIR=/cache
+case "${DOCVER_PLATFORM:?Select windows or linux}" in
+  linux)
+    exec /opt/linux/bin/python /source/docker/build-desktop.py
+    ;;
+  windows)
+    export WINEPREFIX=/tmp/docver-wine
+    export WINEDLLOVERRIDES=winebth=d
+    export XDG_RUNTIME_DIR=/tmp/runtime-docver
+    mkdir -m 700 -p "$XDG_RUNTIME_DIR"
+    cp -R /opt/wine "$WINEPREFIX"
+    export DOCVER_SOURCE_ROOT=Z:/source DOCVER_OUTPUT_DIR=Z:/output DOCVER_CACHE_DIR=Z:/cache
+    exec xvfb-run -a wine 'C:\Python\python.exe' 'Z:\source\docker\build-desktop.py'
+    ;;
+  *) echo 'Unsupported platform' >&2; exit 2 ;;
+esac

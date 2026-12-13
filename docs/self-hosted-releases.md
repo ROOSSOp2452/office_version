@@ -1,366 +1,284 @@
-# Current desktop packaging
+# Host-managed website, Docker-only desktop builds
 
-See [desktop improvements](desktop-improvements.md) for the new Windows wizard, Inno compiler checksum, artifact names, and compatibility limits. New Windows releases use `Doc-Ver-Setup.exe` or `Doc-Ver.zip`; older published artifacts remain supported.
+Django, Gunicorn, Nginx and the database remain existing host services. Nothing in
+this deployment starts or migrates them into containers. Docker is used only to
+prepare a desktop build environment and run desktop packaging jobs. Do not run
+old Compose commands or remove existing Docker volumes as part of this upgrade.
 
-# Ubuntu deployment and release operations
+## Architecture and supported targets
 
-## Existing project and implementation choices
+One `docker/Dockerfile` contains isolated `/opt/linux` Python and Windows Python
+under Wine, PyInstaller, Qt and Inno Setup. Build with Docker Engine on an x86-64
+Ubuntu host. `DOCVER_PLATFORM=windows|linux` selects the runtime. Ordinary source
+changes do not rebuild the image: the worker exports an allowlist from a full Git
+commit into a temporary read-only mount. No working tree, server settings, `.env`,
+database, repository data or private signing key is mounted in the builder.
 
-- `doc_ver/launch.py` starts the desktop. `folio/settings.py` puts local SQLite
-  history under `%LOCALAPPDATA%/FolioHistory` or `$XDG_DATA_HOME/FolioHistory`
-  (default `~/.local/share/FolioHistory`). Desktop authentication uses Windows
-  Credential Manager or Secret Service on Linux. The watchdog observer already
-  selects the platform implementation; periodic scans remain its fallback.
-- `folio` contains document parsing, staging, commits, branches, merges, working
-  copies and remote graph sync. These workflows are retained.
-- `user` provides accounts, repository/collaboration APIs and dashboard views.
-  The new app uses the existing Account model, authentication and dashboard base.
-  Thumbnail generation uses Pillow, already required by python-pptx, so the
-  production web server does not need Qt libraries.
-- `website` remains the separate public showcase. Downloads now use release
-  records instead of streaming a hard-coded executable through Django. Existing
-  route names and the homepage OS selector still work.
-- `doc_ver/settings.py` retains SQLite for development and switches to PostgreSQL
-  only when `POSTGRES_HOST` is set. Desktop settings always keep local SQLite.
-  Existing database blobs remain supported; new graph objects can use the mounted
-  private repository storage via `FOLIO_GRAPH_STORAGE_DIR`.
-- Original `build_exe.py`, `build_linux.py` and installer sources remain available.
-  Docker builds use the new shared `desktop/build.spec` and explicit source
-  allowlist. Windows uses Windows Python under Wine; Linux uses native Python.
+Every job stores its full source commit, immutable image ID/digest and public base
+URL. The image contains a complete pinned Python dependency list installed with
+`--no-deps`; `pip check` rejects an incomplete list. A digest-pinned Ubuntu base,
+fixed APT snapshot and SHA-256-verified Python/Inno installers fix the other build
+inputs. The image verifies the source dependency file matches its own before
+packaging. Preserve the built image (`docker image save`) and its ID for rebuilds.
+These are reproducible inputs, not a promise of byte-identical PyInstaller/Inno
+output (timestamps and signing can differ).
 
-## Boundaries and supported targets
+Windows downloads are always `Doc-Ver-Setup.exe`, with a per-user graphical wizard,
+shortcuts, protocol registration and uninstall. `--packaging onedir` embeds an
+uncompressed directory payload before installer compression; `onefile` embeds a
+PyInstaller executable. Both include Python, Qt plugins and desktop dependencies.
+Existing user history and repositories are not installation-owned files.
 
-Production host: Ubuntu 24.04 x86-64 with Docker Engine and Compose v2, systemd,
-Python 3.12+, Git, OpenSSL and enough disk for images, Wine, Qt, caches and retained
-releases. Budget at least 20 GB free for image preparation, plus artifacts; runtime
-builds require 8 GiB free by default. A 4–6 GB RAM host needs conservative worker
-limits and swap; measure production load before building. Image preparation is an
-operator maintenance task, sequential by default in the preparation script.
+Linux downloads are always `DocVer-linux-x64.zip`, containing a native executable
+and its dependency directory. Extract the entire archive and retain that layout.
+The support baseline is **Ubuntu 24.04 x86-64 desktop** (glibc 2.39); other Linux
+distributions are not certified by this change. Qt needs the host graphics stack,
+X11/Wayland and, for stored credentials, a Secret Service provider. See
+[Qt supported platforms](https://doc.qt.io/qtforpython-6/overviews/qtdoc-supported-platforms.html)
+and [PyInstaller platform notes](https://pyinstaller.org/en/stable/usage.html#gnu-linux).
+Native acceptance is required; bundling does not remove the glibc compatibility floor.
 
-Targets: Windows 10/11 x64, and Ubuntu 24.04 x86-64 with a graphical session,
-glibc 2.39+, OpenGL and X11/XWayland runtime libraries. Other Linux distributions
-are not claimed compatible until tested. Qt's prebuilt binaries have their own
-glibc requirements; building an older Python bootloader alone cannot lower them.
-See [Qt Linux requirements](https://doc.qt.io/qt-6/linux.html) and
-[PyInstaller platform guidance](https://pyinstaller.org/en/stable/usage.html).
+## Upgrade without moving production data
 
-The default outputs are `DocVer-windows-x64.exe` and `DocVer-linux-x64`. Directory
-mode produces `DocVer-windows-x64.zip` or `DocVer-linux-x64.zip`; it cannot be
-distributed as a single standalone executable. Extract the complete ZIP. AppImage
-and deb packages are not implemented. The UI keeps the established Doc-Ver
-branding while file names use DocVer as requested. After placing a portable app
-in its permanent folder, use Tools → Register desktop links to associate
-`foliohistory://` links with that copy for your user account. On Linux this uses
-`xdg-mime` and a per-user desktop entry following the
-[Desktop Entry specification](https://specifications.freedesktop.org/desktop-entry/latest-single/).
-Register again if the executable moves; File → Clone repository also works directly.
+1. Back up the existing database and release/repository storage with the current
+   production backup procedure. Preserve all existing service configuration.
+2. Deploy the reviewed source including **all** migrations. Previous ignore rules
+   hid `user` migrations 0003–0011, `website/0001` and `releases/0001`; they are now
+   included. Never regenerate them on production.
+3. Stop only the old build worker and cancel queued legacy jobs before upgrading.
+   Historical BuildJob rows remain intact; old queued jobs lack the new immutable
+   inputs and fail closed. Retry them after configuration.
+4. In the existing server virtualenv, run `python manage.py migrate --plan`, review
+   the plan, then `python manage.py migrate --noinput`. Folio's two 0006 migrations
+   now add only missing author columns and merge at 0007. Either historical branch
+   can be upgraded without dropping author data. The new release migration adds
+   `builder_image` and `server_url`; it does not remove release records. Do not fake
+   migrations indiscriminately. Confirm your actual database history before deployment.
+5. Keep existing release files and relative paths. If releases currently live
+   elsewhere, **copy** them into `/opt/docver/data/releases/`, verify recorded
+   sizes/checksums, then switch `RELEASE_ROOT` in both host services and the Nginx
+   alias. Do not delete the old copy during rollout.
+6. `DATA` in server settings is the explicit `DOCVER_INTERNAL_STORAGE` path.
+   Desktop settings still use the user's existing Doc-Ver/FolioHistory profile.
+   Repository initialization rejects the internal store, its descendants and its
+   ancestors. This fixes shared service use under server settings without disabling
+   the storage boundary or changing repository history.
 
-## Initial installation
+## Accounts, storage and secrets
 
-1. Install Docker Engine and its Compose plugin using Docker's Ubuntu instructions.
-   Keep the daemon private. Create an operator-controlled checkout at
-   `/opt/docver/source`. Never allow website users to modify it or builder images.
-   Create a service account with UID/GID 10001, matching the backend container.
-   Check that this UID/GID is unused before creating it; adapt both Dockerfile and
-   host configuration if your server already assigns it.
+Use a dedicated trusted worker account. The public web account must **not** belong
+to the `docker` group, read the Docker socket or write the source checkout, worker
+environment, signer executable or image preparation scripts. Docker group access
+is host-administrator equivalent. Do not expose the daemon TCP API or mount its
+socket into any build. A rootless daemon is possible, but requires separately
+validated UID mapping/cgroup resource controls; the supplied unit uses the host
+Docker service. See [Docker rootless documentation](https://docs.docker.com/engine/security/rootless/).
 
-   ```sh
-   sudo groupadd --gid 10001 docver
-   sudo useradd --uid 10001 --gid docver --create-home --shell /usr/sbin/nologin docver
-   sudo usermod -aG docker docver
-   sudo install -d -o docver -g docver -m 0755 /opt/docver/data
-   sudo install -d -o docver -g docver -m 0755 /opt/docver/data/releases /opt/docver/data/logs /opt/docver/data/work /opt/docver/data/cache /opt/docver/data/repositories /opt/docver/data/media /opt/docver/data/static
-   sudo install -d -o docver -g docver -m 0700 /opt/docver/secrets
-   ```
-
-   Docker group membership is host-root-equivalent. Only the trusted worker gets
-   it. The web container gets neither Docker CLI nor a socket. Builders have no
-   network, credentials or source mounts and run under the service account UID,
-   with dropped capabilities, PID/memory/CPU limits and no privilege escalation.
-
-2. Generate a manifest signing key and export only its public key to the desktop
-   build context. Keep a secure offline backup of the private key.
-
-   ```sh
-   sudo -u docver openssl genpkey -algorithm ED25519 -out /opt/docver/secrets/release-signing.pem
-   sudo chmod 0400 /opt/docver/secrets/release-signing.pem
-   cd /opt/docver/source
-   sudo -u docver openssl pkey -in /opt/docver/secrets/release-signing.pem -pubout > desktop/update-public-key.pem
-   chmod +x scripts/*.sh
-   ```
-
-   Commit the public key and reviewed implementation. Never commit the private
-   key. Empty/missing public keys disable desktop update verification; the updater
-   fails closed. Replacing the key requires a deliberate migration of client trust,
-   not simply rotating it on the server. Keep the same key across routine releases.
-
-3. Copy `.env.example` to `.env`. Set strong unique Django/database secrets, your
-   hostname and HTTPS CSRF origin, all host paths, and `RELEASE_SOURCE_COMMIT` to
-   the trusted full 40-character Git commit. Set `PYTHON_WINDOWS_SHA256` to the
-   verified SHA-256 of the official Python 3.13.5 AMD64 full Windows installer at
-   `https://www.python.org/ftp/python/3.13.5/python-3.13.5-amd64.exe`.
-   Verify upstream provenance before recording that checksum; image construction
-   intentionally fails if it is missing or incorrect. Do not substitute a Linux
-   Python installation in the Windows image.
-
-   Mount valid certificate/full-chain and private-key files from your own server
-   using `TLS_CERTIFICATE` and `TLS_PRIVATE_KEY`. Certificate acquisition/renewal is
-   managed by your existing server certificate tooling. Reload Nginx after renewal.
-   Compose serves HTTP redirects on 80 and HTTPS on 443. Do not expose backend 8000
-   or database 5432 publicly; the DB mapping is loopback-only for the host worker.
-   HSTS defaults to one hour in `.env.example`, without subdomains/preload. Increase
-   it only after validating your HTTPS deployment and certificate renewal.
-
-   Make `.env` readable only to your operator and service account. Systemd reads
-   it as an EnvironmentFile; use simple `KEY=value` assignments. Compose overrides
-   host paths and DB hostname inside the backend. Never set `DJANGO_DEBUG=1` in
-   production. `DOCVER_TRUST_PROXY` is enabled only in the private backend container.
-
-4. Prepare and start the backend. Schema migrations are explicit and are not run
-   on every process restart. Back up an existing database first.
-
-   ```sh
-   docker compose build docver-backend
-   docker compose up -d docver-db
-   docker compose run --rm docver-backend python manage.py migrate --noinput
-   docker compose run --rm docver-backend python manage.py collectstatic --noinput
-   docker compose run --rm docver-backend python manage.py createsuperuser
-   docker compose up -d docver-backend docver-nginx
-   docker compose exec docver-nginx nginx -t
-   ```
-
-   For existing SQLite production data, rehearse migration into an empty PostgreSQL
-   database using Django `dumpdata --natural-foreign --natural-primary` and
-   `loaddata`, excluding contenttypes and auth permissions. Preserve all custom
-   accounts, repositories, namespaces, binary graph objects and desktop sessions;
-   compare counts and run workflow tests before switching traffic. Copy private
-   graph storage too. Do not point production at an empty PostgreSQL database and
-   assume SQLite data was migrated automatically.
-
-5. Prepare builder images from the clean, trusted checkout:
-
-   ```sh
-   ./scripts/prepare-builders.sh
-   ```
-
-   The script checks for uncommitted files and a public signing key, and tags images
-   by full source commit. Dependencies are installed and `pip check` runs during
-   image preparation, benefiting from Docker layers and pip cache where available.
-   The runtime job uses the immutable source snapshot in that operator-built image;
-   it never runs arbitrary submitted code or accepts a shell command through HTTP.
-   Ensure `.env` contains the printed commit, then recreate the backend so queued
-   jobs reference the matching images. Keep old image tags until their jobs finish.
-   Images must be rebuilt explicitly after dependency or source changes; restarting
-   the backend never rebuilds an executable.
-
-6. Install the trusted worker on the host:
-
-   ```sh
-   sudo python3 -m venv /opt/docver/worker-venv
-   sudo /opt/docver/worker-venv/bin/pip install -r /opt/docver/source/docker/requirements.backend.txt
-   sudo cp docker/docver-build-worker.service /etc/systemd/system/
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now docver-build-worker
-   sudo systemctl status docver-build-worker
-   ```
-
-   Adapt the service WorkingDirectory, EnvironmentFile and ReadWritePaths if you
-   use other locations. Start only one worker for this deployment. A host `flock`
-   and atomic job claiming enforce sequential builds. A second worker exits. The
-   host environment must use loopback `POSTGRES_HOST`, the correct published DB
-   port, and the same `RELEASE_ROOT`/log paths mounted by Compose. It needs no Qt.
-   Containers run only for jobs and are removed afterward. Image preparation is
-   separate, never executed inside a web request.
-
-## Build, validate, publish and roll back
-
-Administrators use `/dashboard/releases/` (also linked from the account menu).
-Access requires active staff status and `releases.change_applicationrelease`;
-superusers qualify. Normal users cannot queue builds or read logs. All mutations
-are POST requests with CSRF checks. Django admin exposes read-only records; use
-the release dashboard for state changes so validation cannot be bypassed.
-
-Create a release with a version such as `1.2.0` or `1.3.0-beta.1`, notes and channel.
-Queue Windows, Linux or both. Both means two sequential jobs. The current source
-commit, start/end times, duration, error and log location are recorded. The log
-viewer shows the last 128 KiB; the complete log persists in `BUILD_LOG_ROOT/ID.log`.
-Refresh to monitor it. CPU/RAM limits apply to runtime builds; allow extra headroom
-for operator image preparation, or prepare images during a maintenance window.
+Example host setup (adapt existing account names and permissions):
 
 ```sh
-./scripts/build-all.sh 1.2.0
-./scripts/build-windows.sh 1.2.0 --rebuild
-./scripts/build-linux.sh 1.3.0-beta.1 --channel beta --packaging onedir
-./scripts/cancel-build.sh 1.2.0 --platform windows
+sudo groupadd --system docver-releases
+sudo useradd --system --create-home --user-group --groups docver-releases docver-build
+sudo usermod -aG docker docver-build
+sudo install -d -o docver-build -g docver-releases -m 0750 /opt/docver/data/work /opt/docver/data/cache
+sudo install -d -o docver-build -g docver-releases -m 2775 /opt/docver/data/releases /opt/docver/data/logs
+sudo install -d -o root -g docver-build -m 0750 /opt/docver/config
+sudo usermod -aG docver-releases YOUR_EXISTING_WEB_USER
+sudo usermod -aG docver-releases www-data
+python3 -m venv /opt/docver/worker-venv
+/opt/docver/worker-venv/bin/pip install -r /opt/docver/source/docker/requirements.backend.txt
 ```
 
-Duplicate active/successful platform builds are rejected. `--rebuild` retries only
-failed/cancelled jobs; a successful artifact is immutable. Use a new version for
-changed code. Cancel signals the worker to remove the container; queued builds
-cancel immediately. Timeouts fail the job. On worker restart, any interrupted job
-is marked failed and its named container is removed before processing new work.
+Use the existing host database credentials for the worker. PostgreSQL is suitable
+for separately owned host services. If using SQLite, explicitly provision shared
+database directory access in the unit's `ReadWritePaths` and permissions; do not
+point it at a new empty database. The worker needs read-only access to the trusted
+Git repository including `.git`; use a root-owned checkout readable by the worker.
+If ownership differs, run `sudo git config --system --add safe.directory /opt/docver/source`
+for this root-owned trusted checkout (the unit hides user home directories).
+The worker cannot fetch commits: operators must deploy them first.
 
-Files are imported into `RELEASE_ROOT/vVERSION/` only after validating ELF/PE x64
-headers (and ZIP integrity in directory mode). Store draft artifacts privately.
-Copy them over your administrative SSH connection to native test machines; they
-are not downloadable through public HTTP before publication. Record the target OS,
-Office/WPS version, workflow outcomes and tester details in each artifact's native
-acceptance notes. Windows-through-Wine build success is not native acceptance.
+Merge release variables from `.env.example` into the existing host environment;
+never replace existing DB credentials with the examples. Store the worker's copy
+at `/opt/docver/config/worker.env` (root:docver-build, mode 0640, separate from
+the docver-releases group used by download readers). The web
+service needs its existing database settings plus release settings, but no Docker
+access. Shell wrappers load `.env` or `DOCVER_ENV_FILE`; this is an administrator-owned
+file of shell assignments, also compatible with systemd EnvironmentFile. Quote
+spaces and special characters. The application does not implicitly load `.env`.
+
+`DOCVER_SERVER_URL` is required when queuing builds. The supplied explicit local
+value is `http://127.0.0.1:8000`; change it to your HTTPS origin before distribution.
+The value is captured on the job and baked into `folio/build_config.py` in temporary
+source. Only HTTP loopback is allowed; remote origins require HTTPS. Changing `.env`
+later does not alter an existing executable. Users may still configure their own
+server. Signed update fetching continues to require HTTPS.
+
+## Prepare the unified image
+
+Install Docker Engine on the Ubuntu build host using your existing operations
+procedure. A Podman `docker` compatibility shim is not a validated substitute.
+Set these operator-verified values in `.env`:
+
+```dotenv
+UBUNTU_IMAGE=ubuntu:24.04@sha256:REPLACE_WITH_VERIFIED_64_HEX_DIGEST
+APT_SNAPSHOT=REPLACE_WITH_FIXED_UBUNTU_SNAPSHOT_TIMESTAMP
+PYTHON_WINDOWS_VERSION=3.13.5
+PYTHON_WINDOWS_SHA256=REPLACE_WITH_VERIFIED_INSTALLER_SHA256
+INNO_VERSION=6.7.4
+INNO_SHA256=a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c
+```
+
+Do not copy placeholder hashes into production. Obtain and verify the exact
+official installer bytes and Ubuntu image digest before preparation. Snapshot
+timestamps use Ubuntu's `YYYYMMDDTHHMMSSZ` format. Record these values with the image.
 
 ```sh
-./scripts/release-command.sh validate 1.2.0 --platform windows --notes 'Windows 11 x64: launch, login, clone, branch, push/pull, Word and WPS saves, monitor and restart tested by ...'
-./scripts/release-command.sh validate 1.2.0 --platform linux --notes 'Ubuntu 24.04 x86-64: graphical launch, keyring, local workflows and WPS saves tested by ...'
-./scripts/publish-release.sh 1.2.0
-./scripts/rollback-release.sh 1.1.0
+cd /opt/docver/source
+sh scripts/prepare-builders.sh
+# Copy the printed BUILD_IMAGE=sha256:... to both host environments.
+git rev-parse HEAD
+# Copy this reviewed full commit to RELEASE_SOURCE_COMMIT in both environments.
+docker image save docver-desktop-builder:prepared -o /your/backup/docver-builder.tar
 ```
 
-Publishing requires all requested platforms to succeed, native acceptance notes,
-unchanged file sizes/checksums and the signing key. `checksums.sha256` and
-`release.json` are atomically replaced before the database transaction makes the
-release available. Public availability and latest selection are database-backed;
-there is intentionally no public `latest/` symlink that could expose drafts or
-bypass authorization. Previous published versions remain downloadable. Rollback
-rechecks integrity and makes an earlier version latest within its channel. It
-does not force installed clients to downgrade or modify their local data.
+Dependency or toolchain changes require image preparation. Source-only changes
+require only a new reviewed commit and configuration reload. Do not prune an image
+referenced by pending jobs. The Docker build context is only the allowlisted files
+in `docker/`, so ordinary application changes do not invalidate dependency layers.
+Commit the reviewed changes, including newly unignored migrations and your public
+update key, before selecting `RELEASE_SOURCE_COMMIT`. Uncommitted source changes
+are deliberately not included by the worker.
 
-Unpublish prevents subsequent requests; an already authorized in-flight download
-cannot be revoked. Deletion requires an unpublished release with no active jobs.
-Retention protects all published releases, latest releases, active jobs and the
-newest `RELEASE_RETENTION` records. Unpublish obsolete versions deliberately first.
-Cleanup deletes eligible version directories, job logs and associated metadata;
-administrative deletion activity survives without a release foreign key.
+## Worker and downloads
 
 ```sh
-./scripts/release-command.sh unpublish 1.0.0
-./scripts/cleanup-releases.sh
-./scripts/cleanup-releases.sh --apply
+sudo install -m 0644 docker/docver-build-worker.service /etc/systemd/system/docver-build-worker.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now docver-build-worker
+sudo systemctl status docver-build-worker
+journalctl -u docver-build-worker -f
 ```
 
-Run cleanup from your host scheduler if desired. No cron jobs are installed
-automatically. Docker image/dependency caches are outside release retention;
-inspect and prune obsolete image tags during maintenance, never during builds.
-Back up PostgreSQL, repository storage, release storage, media, signing keys and
-configuration together. Do not use `docker compose down -v` on production.
+Reload/restart the existing Gunicorn service through its existing deployment
+procedure to pick up release configuration. Do not change its process model,
+database, routes or static configuration. Include `docker/nginx-releases.conf`
+inside its **existing** Nginx `server` block, then run `sudo nginx -t` and
+`sudo systemctl reload nginx`. The internal alias must match `RELEASE_ROOT`.
+Django continues to authorize publication/download eligibility and emits
+`X-Accel-Redirect`; direct `/_releases/...` requests must be denied by Nginx.
+Downloads retain the application's existing public-published-release policy.
+No Google Drive or external artifact storage is involved.
 
-## Downloads and update security
+The worker locks one host work directory and executes jobs sequentially. CPU,
+memory (including swap ceiling), PIDs and build timeout are constrained. It checks
+free staging and release space, uses a non-root UID in containers, disables build
+networking and drops capabilities. Source, output and per-platform PyInstaller
+cache mounts are distinct. Temporary containers and job directories are removed;
+cached dependencies and published release directories are retained. Restart
+recovery removes abandoned containers and marks interrupted jobs for explicit
+retry. Use one worker host and one work root for a queue.
 
-`/download/` and `/releases/` show published releases. Existing Windows/Linux routes
-select the latest stable release. `/download/PLATFORM/VERSION/` selects a particular
-published version. Django checks publication and file availability, then sends an
-internal `X-Accel-Redirect`; Nginx serves bytes with range requests and no directory
-listing. The internal storage route is inaccessible directly. No source, logs or
-environment files are mounted in that location. Download rate is 8 MiB/s and four
-connections per IP by default; adjust `docker/nginx.conf` for your users.
+## Build, validate and publish future releases
 
-Download counters measure authorized GET requests, not proven completed installs;
-retries/ranges can count more than once. HEAD does not count. Nginx access logs
-record status, bytes and ranges for transfer diagnostics. The Django DownloadLog
-does not claim it knows when a client finishes receiving a file.
-
-`/api/releases/latest/?platform=windows&architecture=x64` returns the current
-stable signed manifest (optional `channel=beta` or `alpha`). No release returns
-404. The signed fields include version, platform, architecture, relative download
-URL, filename, size, SHA-256, notes, packaging and creation time. JSON is encoded
-with sorted keys and compact separators; an Ed25519 signature is appended as
-base64 `signature`. The embedded public key must match the server private key.
-
-Help → Check for updates uses the HTTPS server configured in desktop Settings.
-Users see notes and choose download or postpone. There are no startup network
-requirements; local history works when the server is offline. The updater refuses
-HTTP, redirects, invalid signatures, wrong architectures, unsafe names, older
-versions, wrong sizes and checksum mismatches. Verified files are staged under
-the existing data folder's `updates/VERSION/`; partial downloads are deleted.
-
-Installation is deliberately user-driven after closing the application: Windows
-users move the new EXE into an application folder; Linux users move the new binary
-and ensure executable permission. Directory archives must be fully extracted into
-a new folder. The app never overwrites its running executable, runs an untrusted
-installer or migrates/deletes user working copies, preferences or credentials as
-part of download. Existing local DB migrations still run on next normal startup.
-`mandatory_update` is informational; offline work is not forcibly blocked.
-
-Manifest signatures are enabled by default. Optional Windows Authenticode signing
-is supported by `RELEASE_WINDOWS_SIGNER`, an absolute operator-owned executable on
-the host accepting exactly one artifact path. It must sign and verify in place
-and exit nonzero on failure. Configure that variable in the worker environment,
-never with user input; store signing credentials outside images. Signing currently
-requires onefile mode. Checksums are calculated after signing. Without a certificate,
-Windows may display an unknown-publisher warning even with a signed update manifest.
-
-## Tests and acceptance checklist
-
-Local automated checks:
+Run with the host operator's environment/venv, never inside a website container:
 
 ```sh
-python -m pip install -r docker/requirements.backend.txt -r doc_ver/requirements.txt
-cd doc_ver
-python manage.py check
-python manage.py makemigrations --check --dry-run
-python manage.py test
-python -m unittest tests.test_linux
-python -m unittest tests.test_workflow tests.test_office_branches
-python -m unittest tests.test_desktop
+cd /opt/docver/source
+sh scripts/build-all.sh 1.3.0 --packaging onedir
+# Or select just one target:
+sh scripts/build-windows.sh 1.3.0 --packaging onedir
+sh scripts/build-linux.sh 1.3.0
+# Failed/cancelled retry or explicit replacement of a draft artifact:
+sh scripts/build-windows.sh 1.3.0 --rebuild --packaging onedir
+sh scripts/cancel-build.sh 1.3.0 --platform windows
 ```
 
-The desktop suite bootstraps separate local settings and should run in a separate
-process from web and workflow tests (the latter leave history rows pointing to
-temporary folders). Linux GUI smoke tests can use a graphical session or
-`QT_QPA_PLATFORM=offscreen` for widget checks; offscreen does not validate real
-editor integration or a native user's desktop session.
+Select only the command appropriate to your request; do not queue duplicates.
+The release dashboard (`/dashboard/releases/`) and Django admin links expose the
+same controls, statuses and logs to active staff with release-change permission.
+The management command is an OS-trusted operator interface. Jobs store logs under
+`BUILD_LOG_ROOT/<job-id>.log`; logs never include the entire host environment.
 
-On the Ubuntu server and real client machines, record these results before release:
+Artifacts are imported to `/opt/docver/data/releases/v1.3.0/`. PE/ELF architecture,
+archive paths and integrity are checked before import; SHA-256 is computed after
+optional signing. Draft rebuilds keep the old artifact until validation succeeds,
+archive old bytes under `history/<sha256>/` and clear acceptance approval. Published
+and withdrawn versions cannot be rebuilt; use a new version. A new queued job uses
+the currently configured immutable inputs; set them to the original values for an
+identical-input retry.
 
-1. `docker compose config`, all three Dockerfile builds, `nginx -t`, migrations
-   against PostgreSQL, account creation and real HTTPS backend connectivity.
-2. Queue Windows/Linux/both, inspect resource limits, full logs, a forced missing
-   dependency failure, explicit retry, timeout, cancel and worker restart recovery.
-3. Launch the actual Wine-produced EXE on Windows 10 and Windows 11. Launch the
-   Linux artifact on Ubuntu 24.04 in a normal graphical session. Test both packaging
-   modes when distributing both. A synthetic PE/ELF header test is not a launch test.
-4. Login, local repository creation, clone, push, pull, fetch, branching, merge,
-   uncommitted edits, rename/atomic saves, watchdog monitoring and offline operation.
-   Test Word/Excel/PowerPoint and WPS on Windows; supported WPS/editor saves on Linux.
-5. Native update notification, postpone, release notes, verified download, corrupt
-   download rejection, installation after close, and preserved repositories,
-   credentials, preferences and uncommitted changes after relaunch.
-6. Draft and withdrawn downloads return 404; non-admin actions are refused; missing
-   CSRF tokens are refused. Direct `/_releases/...` requests return 404. Traversal
-   and unexpected platforms/architectures must not serve files.
-7. Use `curl -I` and `curl -H 'Range: bytes=0-1023'` against a published artifact;
-   confirm the latter returns 206/Content-Range and 1024 bytes. Compare full SHA-256.
-8. Restart/recreate application containers and verify releases/repositories remain;
-   publish and roll back without restarting the backend. Confirm old URLs still
-   work and latest metadata changes atomically. Test backup restoration separately.
+On a disposable **actual Windows** account, copy the newly built installer into
+this checkout and run:
 
-## Troubleshooting
+```powershell
+powershell -File scripts/check-windows-installer.ps1 -Installer build_work/Doc-Ver-Setup.exe
+```
 
-- Missing image: run `prepare-builders.sh` from the exact reviewed commit, compare
-  the job commit with the local Docker tag, then explicitly retry. Do not retag
-  unrelated images to make a job run.
-- Permission denied on output or signing: host service account and backend must
-  share UID/GID 10001; directories must be writable by that account. Nginx only
-  needs read/traverse permission on final artifacts. Never fix this with world-
-  writable secrets or a socket mounted in the backend.
-- Wine/pip failure: inspect the image-build output and per-job log. Confirm full
-  AMD64 Windows Python, installer checksum, xvfb and available memory. The image
-  installs dependencies using Windows Python, not Linux pip. Qt/Wine combinations
-  still require validation on the actual server.
-- Linux launch failure: check glibc version and graphical libraries. On Ubuntu,
-  install `libgl1 libegl1 libopengl0 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0
-  libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-randr0
-  libxcb-render-util0 libdbus-1-3 libnss3 libasound2t64`. Start the desktop user's
-  Secret Service provider for saved online login. Do not run the GUI as root.
-- Empty download through Django development server: downloads require Nginx's
-  internal redirect handling. There is intentionally no large-file Python fallback.
-- Signature error: compare the embedded public key with the private key used at
-  publication. Do not disable verification to bypass a mismatch; distribute a
-  correctly configured, independently verified client.
-- A failed publish may leave private manifest files on disk, but DB state remains
-  unpublished. Resolve the error and retry. Interrupted imports may leave private
-  partial files inside that version directory; explicit retry replaces them and
-  deletion of the unpublished release removes the directory.
-- Disk pressure: preview retention, unpublish versions you no longer need, apply
-  cleanup and inspect Docker caches. Published releases are never pruned silently.
-- Source rollback and release rollback differ: release rollback changes download
-  selection. Backend rollback requires a compatible database and a tested backup;
-  never reverse destructive schema migrations blindly.
+This exercises silent install, packaged startup, upgrade, uninstall and history
+preservation. Separately inspect the graphical wizard and test document editing,
+commits, branches, merge, selective changes, restore, Excel comparison and two-client
+push/pull. Do not attest tests that were not performed.
+
+On Ubuntu 24.04 desktop, extract the complete Linux ZIP, then:
+
+```sh
+unzip /opt/docver/data/releases/v1.3.0/DocVer-linux-x64.zip -d /tmp/docver-acceptance
+chmod +x /tmp/docver-acceptance/DocVer-linux-x64/DocVer-linux-x64
+cd /opt/docver/source/doc_ver
+python3 -m tests.linux_packaged_check /tmp/docver-acceptance/DocVer-linux-x64/DocVer-linux-x64
+# Also launch normally in a desktop session and exercise the document workflows.
+```
+
+After both native checks actually pass:
+
+```sh
+cd /opt/docver/source
+sh scripts/release-command.sh validate 1.3.0 --platform windows --notes 'Actual OS/version and install/workflow results'
+sh scripts/release-command.sh validate 1.3.0 --platform linux --notes 'Actual distro/session and startup/workflow results'
+sh scripts/publish-release.sh 1.3.0
+```
+
+Stable publication requires native acceptance and verifies every checksum. Publishing
+writes `checksums.sha256` and `release.json`, then enables database-authorized downloads.
+Verify `/`, login, repository listing and `/download/` on the real host, published
+download SHA-256, byte-range downloads, and denial of a direct internal URL. No
+production host was modified merely by applying this source change.
+
+## Signing, rollback and cleanup
+
+For signed manifests, generate an Ed25519 private key outside the checkout,
+configure `RELEASE_SIGNING_KEY`, and commit **only its public key** to
+`desktop/update-public-key.pem` before selecting a source commit. The current empty
+placeholder does not enable signed desktop updates. Keep `RELEASE_REQUIRE_SIGNATURE=1`
+for production; use `0` only for explicit unsigned local testing.
+
+`RELEASE_WINDOWS_SIGNER` optionally names a root-owned executable taking one output
+installer path. Implement it with your signing service or `osslsigncode`; it must
+sign and verify Authenticode, replace the path atomically and return nonzero on any
+failure. It runs on the host after packaging and before checksumming, with a
+120-second timeout. No signing key reaches Wine or the distributed application.
+This signs the outer installer; inner executable signing is not implemented.
+
+```sh
+sh scripts/rollback-release.sh 1.2.0
+sh scripts/release-command.sh unpublish 1.3.0
+sh scripts/cleanup-releases.sh            # preview only
+sh scripts/cleanup-releases.sh --apply    # explicit deletion of eligible unpublished releases
+```
+
+Normal build cleanup never removes releases. Retention excludes published and
+active releases; the explicit cleanup command can remove old withdrawn/draft data.
+Do not run volume deletion, blanket Docker prune or recursive storage deletion
+during deployment. Preserve old artifacts and database backups through rollback.
+
+## Automated verification
+
+```sh
+python scripts/test-all.py
+```
+
+This runs Django checks, migration drift, the complete web suite (file-backed SQLite,
+including concurrency) and desktop tests in a separate process with temporary stores.
+It does not substitute for Docker output or native acceptance. See
+[validation evidence](validation.md) for actual results and outstanding checks.

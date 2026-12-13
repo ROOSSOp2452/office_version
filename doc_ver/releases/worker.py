@@ -7,6 +7,7 @@ import struct
 import subprocess
 import time
 import zipfile
+import tarfile
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -15,7 +16,31 @@ from django.db.models import Q
 from django.utils import timezone
 
 from .models import ApplicationRelease, BuildJob, ReleaseArtifact
-from .services import audit, digest, release_path
+from .services import audit, digest, release_path, build_configuration
+
+
+def export_source(commit, destination):
+    """Export only reviewed desktop inputs from Git, never the working tree or .env."""
+    repository = str(settings.BUILD_SOURCE_REPOSITORY)
+    archive = destination.parent / "source.tar"
+    allow = ["doc_ver/folio", "doc_ver/launch.py", "doc_ver/packaging_hooks/hook-django.py",
+             "desktop", "docker/build-desktop.py", "docker/requirements.desktop.txt"]
+    subprocess.run(["git", "-C", repository, "cat-file", "-e", commit + "^{commit}"], check=True, timeout=30,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    with archive.open("wb") as output:
+        subprocess.run(["git", "-C", repository, "archive", "--format=tar", commit, "--", *allow],
+                       check=True, timeout=120, stdout=output, stderr=subprocess.PIPE)
+    destination.mkdir()
+    try:
+        with tarfile.open(archive) as bundle:
+            for member in bundle.getmembers():
+                target = (destination / member.name).resolve()
+                if (not target.is_relative_to(destination.resolve()) or member.issym() or member.islnk()
+                        or not (member.isfile() or member.isdir())):
+                    raise ValidationError("Unsafe source archive member.")
+            bundle.extractall(destination, filter="data")
+    finally:
+        archive.unlink(missing_ok=True)
 
 
 def docker(*args, **kwargs):
@@ -47,14 +72,17 @@ def validate_executable(path, platform, installer=False):
 def validate_output(path, job):
     if path.is_symlink() or not path.is_file() or path.stat().st_size < 1024:
         raise ValidationError("Builder output is missing, unsafe or empty.")
-    if job.packaging == "onefile":
+    if job.platform == "windows" or job.packaging == "onefile":
         validate_executable(path, job.platform, installer=path.name == "Doc-Ver-Setup.exe")
     else:
         with zipfile.ZipFile(path) as archive:
             names = archive.namelist()
             executable = "Doc-Ver.exe" if job.platform == "windows" else "DocVer-linux-x64"
             expected = executable.removesuffix(".exe") + "/" + executable
-            if expected not in names or any(n.startswith("/") or ".." in Path(n).parts or "\\" in n for n in names):
+            if (len(names) != len(set(names)) or expected not in names
+                    or any(n.startswith("/") or ":" in n or ".." in Path(n).parts or "\\" in n for n in names)
+                    or any((i.external_attr >> 16) & 0o170000 == 0o120000 for i in archive.infolist())
+                    or sum(i.file_size for i in archive.infolist()) > 8 * 1024**3):
                 raise ValidationError("Invalid directory archive.")
             if archive.testzip():
                 raise ValidationError("Corrupt archive.")
@@ -99,21 +127,29 @@ def run_job(job):
         logfile.parent.mkdir(parents=True, exist_ok=True)
         if shutil.disk_usage(stage).free < settings.BUILD_MIN_FREE_BYTES:
             raise ValidationError("Insufficient free disk space for a build.")
-        filename = "Doc-Ver-Setup.exe" if job.platform == "windows" else "DocVer-linux-x64"
-        if job.packaging == "onedir":
-            filename = "Doc-Ver.zip" if job.platform == "windows" else "DocVer-linux-x64.zip"
-        image = f"docver-{job.platform}-builder:{job.source_commit}"
+        build_configuration(job.builder_image, job.server_url)
+        filename = "Doc-Ver-Setup.exe" if job.platform == "windows" else "DocVer-linux-x64.zip"
+        image = job.builder_image
         with logfile.open("ab", buffering=0) as log:
             log.write(f"Building {job.release.version} {job.platform} from {job.source_commit}\n".encode())
             docker("image", "inspect", image, stdout=log, stderr=subprocess.STDOUT)
+            source = stage / "source"
+            export_source(job.source_commit, source)
+            output_dir = stage / "output"
+            output_dir.mkdir()
             cache = Path(settings.BUILD_CACHE_ROOT).resolve() / job.platform
             cache.mkdir(parents=True, exist_ok=True)
-            args = ["docker", "run", "--name", name, "--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+            args = ["docker", "run", "--pull=never", "--platform=linux/amd64", "--name", name, "--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges",
                     "--pids-limit=512", "--cpus=" + str(settings.BUILD_CPUS), "--memory=" + settings.BUILD_MEMORY,
+                    "--memory-swap=" + settings.BUILD_MEMORY,
                     "--user", f"{os.getuid()}:{os.getgid()}",
-                    "--mount", f"type=bind,src={stage},dst=/output",
+                    "--mount", f"type=bind,src={output_dir},dst=/output",
+                    "--mount", f"type=bind,src={source},dst=/source,readonly",
                     "--mount", f"type=bind,src={cache},dst=/cache",
                     "-e", "HOME=/tmp", "-e", "DOCVER_VERSION=" + job.release.version,
+                    "-e", "DOCVER_PLATFORM=" + job.platform,
+                    "-e", "DOCVER_SOURCE_COMMIT=" + job.source_commit,
+                    "-e", "DOCVER_SERVER_URL=" + job.server_url,
                     "-e", "DOCVER_PACKAGING=" + job.packaging, image]
             process = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT)
             launched = True
@@ -130,12 +166,10 @@ def run_job(job):
                 time.sleep(2)
             if process.returncode:
                 raise RuntimeError(f"Builder exited with status {process.returncode}; see the build log.")
-        output = stage / filename
+        output = output_dir / filename
         validate_output(output, job)
         # Optional operator-owned signing program: fixed executable, no shell, no web parameters.
         if job.platform == "windows" and settings.RELEASE_WINDOWS_SIGNER:
-            if job.packaging != "onefile":
-                raise ValidationError("Executable signing currently requires onefile packaging.")
             with logfile.open("ab") as log:
                 subprocess.run([settings.RELEASE_WINDOWS_SIGNER, str(output)], check=True,
                                timeout=120, stdout=log, stderr=subprocess.STDOUT)
@@ -153,15 +187,21 @@ def run_job(job):
             destination.parent.mkdir(parents=True, exist_ok=True)
             if shutil.disk_usage(destination.parent).free < output.stat().st_size * 2:
                 raise ValidationError("Insufficient release storage space for atomic import.")
-            # No replacement of an already recorded successful artifact.
-            if release.artifacts.filter(platform=job.platform).exists():
-                raise ValidationError("Artifact already exists.")
+            previous = release.artifacts.filter(platform=job.platform).first()
+            if previous:
+                old_path = release_path(previous.relative_path)
+                backup = destination.parent / "history" / previous.sha256 / previous.filename
+                backup.parent.mkdir(parents=True, exist_ok=True)
+                if old_path.is_file() and not backup.exists():
+                    shutil.copyfile(old_path, backup)
             temporary = destination.with_suffix(destination.suffix + ".partial")
             shutil.copyfile(output, temporary)
             temporary.chmod(0o755 if job.platform == "linux" and job.packaging == "onefile" else 0o644)
             os.replace(temporary, destination)
-            ReleaseArtifact.objects.create(release=release, platform=job.platform, filename=filename, relative_path=relative,
-                file_size=destination.stat().st_size, sha256=digest(destination), packaging=job.packaging)
+            ReleaseArtifact.objects.update_or_create(release=release, platform=job.platform, defaults=dict(
+                filename=filename, relative_path=relative, file_size=destination.stat().st_size, sha256=digest(destination),
+                packaging="onefile" if job.platform == "windows" else "onedir", validated_at=None,
+                validated_by=None, validation_notes=""))
             finish(job, "succeeded")
     except Exception as error:
         logfile.parent.mkdir(parents=True, exist_ok=True)

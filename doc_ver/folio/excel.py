@@ -82,10 +82,16 @@ def axis_map(old, new, axis):
                 target[pos[axis]].append("<formula>" if cell.data_type == "f" else value(cell))
     end_a = max((p[axis] for p in old), default=0)
     end_b = max((p[axis] for p in new), default=0)
-    if end_a == end_b or max(end_a, end_b) > 100000:
+    if max(end_a, end_b) > 100000:
         return {i: i for i in a.keys() | b.keys()}, [], []
     aa = [tuple(a[i]) for i in range(1, end_a + 1)]
     bb = [tuple(b[i]) for i in range(1, end_b + 1)]
+    if end_a == end_b:
+        # Only unambiguous complete permutations are safe to infer as moves.
+        if aa != bb and len(set(aa)) == len(aa) and set(aa) == set(bb) and all(aa):
+            positions = {signature: i+1 for i, signature in enumerate(bb)}
+            return {i+1: positions[signature] for i, signature in enumerate(aa)}, [], []
+        return {i: i for i in a.keys() | b.keys()}, [], []
     matcher = SequenceMatcher(None, aa, bb, autojunk=False)
     if not any(i != j and size and any(aa[i:i+size]) for i, j, size in matcher.get_matching_blocks()):
         return {i: i for i in a.keys() | b.keys()}, [], []
@@ -128,6 +134,16 @@ def compare(before, after):
             ac, bc = cells(a), cells(b)
             rm, dr, ar = axis_map(ac, bc, 0) if a and b else ({}, [], [])
             cm, dc, cc = axis_map(ac, bc, 1) if a and b else ({}, [], [])
+            from .comparison import pairs
+            for kind, mapping, removed, added in (("Row", rm, dr, ar), ("Column", cm, dc, cc)):
+                if not removed and not added and any(i != j for i, j in mapping.items()):
+                    order = sorted(mapping)
+                    target = sorted(mapping, key=mapping.get)
+                    for i, j, moved in pairs(order, target):
+                        if moved:
+                            old_pos, new_pos = order[i], mapping[order[i]]
+                            ref = str(new_pos) if kind == "Row" else get_column_letter(new_pos)
+                            add(kind, f"{name}!{ref}", old_pos, new_pos, "Moved")
             for kind, removed, added in (("Row", dr, ar), ("Column", dc, cc)):
                 for positions, action in ((removed, "Deleted"), (added, "Added")):
                     for pos in positions:

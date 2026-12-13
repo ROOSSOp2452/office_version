@@ -32,12 +32,23 @@ class ReleaseTests(TestCase):
         keyfile.write_bytes(self.key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
         self.config = self.settings(RELEASE_ROOT=root / "releases", BUILD_WORK_ROOT=root / "work", BUILD_LOG_ROOT=root / "logs",
             BUILD_CACHE_ROOT=root / "cache", RELEASE_SOURCE_COMMIT="a" * 40, RELEASE_SIGNING_KEY=str(keyfile),
+            BUILD_IMAGE="sha256:" + "b" * 64, DOCVER_SERVER_URL="https://docver.example.com",
             RELEASE_REQUIRE_SIGNATURE=True, BUILD_MIN_FREE_BYTES=0)
         self.config.enable()
         self.addCleanup(self.config.disable)
         self.admin = get_user_model().objects.create_user(username="releaseadmin", email="admin@example.com", mobile="+15555550101",
                                                          is_staff=True, is_superuser=True)
         self.release = ApplicationRelease.objects.create(version="2.0.0", title="Test", notes="Test release")
+        def export(commit, destination):
+            destination.mkdir()
+        self.export = patch.object(worker, "export_source", side_effect=export)
+        self.export.start()
+        self.addCleanup(self.export.stop)
+        # The host worker runs outside TestCase's enclosing transaction. Closing a
+        # file-backed SQLite connection here would destroy that test transaction.
+        self.connections = patch.object(worker, "close_old_connections")
+        self.connections.start()
+        self.addCleanup(self.connections.stop)
 
     def artifact(self, release=None, platform="linux", accepted=True):
         release = release or self.release
@@ -57,6 +68,46 @@ class ReleaseTests(TestCase):
                 self.release.full_clean()
         with self.assertRaises(ValidationError):
             services.release_path("../private.pem")
+
+    def test_build_inputs_are_captured_and_only_trusted_admin_can_enqueue(self):
+        self.admin.is_staff = False
+        with self.assertRaises(ValidationError):
+            services.enqueue(self.release, ["linux"], self.admin)
+        self.admin.is_staff = True
+        with self.settings(DOCVER_SERVER_URL="http://127.0.0.1:8000"):
+            services.enqueue(self.release, ["windows", "linux"], self.admin)
+        for job in self.release.jobs.all():
+            self.assertEqual(job.builder_image, "sha256:" + "b" * 64)
+            self.assertEqual(job.server_url, "http://127.0.0.1:8000")
+        self.assertEqual(self.release.jobs.get(platform="linux").packaging, "onedir")
+
+    def test_mutable_images_and_credential_urls_are_rejected(self):
+        for image, url in [("builder:latest", "https://example.com"),
+                           ("sha256:" + "b" * 64, "https://user:secret@example.com"),
+                           ("sha256:" + "b" * 64, "http://example.com")]:
+            with self.assertRaises(ValidationError):
+                services.build_configuration(image, url)
+
+    def test_draft_rebuild_keeps_artifact_until_replacement_and_published_is_immutable(self):
+        artifact = self.artifact()
+        services.enqueue(self.release, ["linux"], rebuild=True)
+        services.verify(artifact)
+        with self.assertRaises(ValidationError):
+            services.publish(self.release)
+        services.cancel(self.release.jobs.get())
+        services.publish(self.release)
+        with self.assertRaises(ValidationError):
+            services.enqueue(self.release, ["linux"], rebuild=True)
+
+    def test_disk_pressure_fails_before_container_launch(self):
+        services.enqueue(self.release, ["linux"])
+        job = worker.claim()
+        with self.settings(BUILD_MIN_FREE_BYTES=2**63), patch.object(worker, "docker") as docker:
+            worker.run_job(job)
+        docker.assert_not_called()
+        job.refresh_from_db()
+        self.assertEqual(job.status, "failed")
+        self.assertIn("disk space", job.error)
 
     def test_queue_duplicate_retry_and_cancel(self):
         services.enqueue(self.release, ["linux"], self.admin)
@@ -186,7 +237,10 @@ class ReleaseTests(TestCase):
         header[:6] = b"\x7fELF\x02\x01"
         header[18:20] = struct.pack("<H", 62)
         def start(*args, **kwargs):
-            (Path(settings.BUILD_WORK_ROOT) / str(job.pk) / "DocVer-linux-x64").write_bytes(header)
+            import zipfile
+            output = Path(settings.BUILD_WORK_ROOT) / str(job.pk) / "output/DocVer-linux-x64.zip"
+            with zipfile.ZipFile(output, "w") as archive:
+                archive.writestr("DocVer-linux-x64/DocVer-linux-x64", header)
             process = MagicMock(returncode=0)
             process.poll.return_value = 0
             return process
@@ -229,6 +283,38 @@ class ReleaseTests(TestCase):
         self.assertIn("BUILD_TIMEOUT", job.error)
         remove.assert_called_once()
         self.assertFalse(self.release.artifacts.exists())
+
+
+class BuildInputSafetyTests(SimpleTestCase):
+    def test_source_export_uses_commit_allowlist_and_rejects_symlinks(self):
+        import tarfile
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            destination = root / "source"
+            def run(args, **kwargs):
+                if "archive" in args:
+                    self.assertIn("a" * 40, args)
+                    self.assertNotIn(".env", args)
+                    self.assertNotIn("doc_ver/doc_ver", args)
+                    with tarfile.open(fileobj=kwargs["stdout"], mode="w") as archive:
+                        item = tarfile.TarInfo("desktop/unsafe")
+                        item.type, item.linkname = tarfile.SYMTYPE, "/etc/passwd"
+                        archive.addfile(item)
+            with patch.object(worker.subprocess, "run", side_effect=run), self.assertRaises(ValidationError):
+                worker.export_source("a" * 40, destination)
+            self.assertFalse((destination / "desktop/unsafe").exists())
+            self.assertFalse((root / "source.tar").exists())
+
+    def test_archive_traversal_rejected_before_extraction(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "DocVer-linux-x64.zip"
+            with zipfile.ZipFile(output, "w") as archive:
+                archive.writestr("DocVer-linux-x64/DocVer-linux-x64", b"x" * 2048)
+                archive.writestr("../escape", b"bad")
+            with self.assertRaises(ValidationError):
+                worker.validate_output(output, BuildJob(platform="linux", packaging="onedir"))
+            self.assertFalse((Path(folder) / "validate-executable").exists())
 
 
 class UpdateTests(SimpleTestCase):

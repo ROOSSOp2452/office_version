@@ -15,6 +15,18 @@ from django.utils import timezone
 from .models import ApplicationRelease, BuildJob, ReleaseActivity, version_validator
 
 
+def build_configuration(image, server):
+    from urllib.parse import urlsplit
+    if not re.fullmatch(r"(?:sha256:|[a-zA-Z0-9./:_-]+@sha256:)[0-9a-f]{64}", image):
+        raise ValidationError("Set BUILD_IMAGE to an immutable image ID or repository digest.")
+    parts = urlsplit(server)
+    if (not (parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1", "::1")))
+            or not parts.hostname or parts.username or parts.password
+            or parts.path not in ("", "/") or parts.query or parts.fragment
+            ):
+        raise ValidationError("Set DOCVER_SERVER_URL to HTTPS (or HTTP loopback), without credentials.")
+
+
 def audit(release, actor, action, detail=""):
     ReleaseActivity.objects.create(release=release, actor=actor, action=action, detail=detail)
 
@@ -40,11 +52,15 @@ def verify(artifact):
 
 @transaction.atomic
 def enqueue(release, platforms, actor=None, rebuild=False, packaging="onefile"):
+    # None denotes an authenticated operating-system operator using manage.py.
+    if actor is not None and not (actor.is_active and actor.is_staff and actor.has_perm("releases.change_applicationrelease")):
+        raise ValidationError("Only trusted release administrators can initiate builds.")
     release = ApplicationRelease.objects.select_for_update().get(pk=release.pk)
     version_validator(release.version)
     commit = settings.RELEASE_SOURCE_COMMIT
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValidationError("Configure RELEASE_SOURCE_COMMIT with a trusted full Git commit first.")
+    build_configuration(settings.BUILD_IMAGE, settings.DOCVER_SERVER_URL)
     if release.status != "draft" or packaging not in ("onefile", "onedir"):
         raise ValidationError("Only draft releases can be built; choose onefile or onedir.")
     platforms = list(dict.fromkeys(platforms))
@@ -52,11 +68,15 @@ def enqueue(release, platforms, actor=None, rebuild=False, packaging="onefile"):
         raise ValidationError("Select Windows, Linux, or both.")
     for platform in platforms:
         jobs = release.jobs.filter(platform=platform)
-        if release.artifacts.filter(platform=platform).exists() or jobs.filter(status__in=["queued", "running", "succeeded"]).exists():
-            raise ValidationError("This platform already has a build. Use a new version for successful builds.")
+        if jobs.filter(status__in=["queued", "running"]).exists():
+            raise ValidationError("This platform already has an active build.")
+        if (release.artifacts.filter(platform=platform).exists() or jobs.filter(status="succeeded").exists()) and not rebuild:
+            raise ValidationError("Explicit rebuild is required to replace a draft artifact.")
         if jobs.exists() and not rebuild:
             raise ValidationError("Explicit retry is required for a failed or cancelled build.")
-        BuildJob.objects.create(release=release, platform=platform, source_commit=commit, requested_by=actor, packaging=packaging)
+        BuildJob.objects.create(release=release, platform=platform, source_commit=commit, requested_by=actor,
+            packaging="onedir" if platform == "linux" else packaging,
+            builder_image=settings.BUILD_IMAGE, server_url=settings.DOCVER_SERVER_URL.rstrip("/"))
     audit(release, actor, "build_requested", ", ".join(platforms))
 
 

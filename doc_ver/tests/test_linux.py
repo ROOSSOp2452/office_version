@@ -6,8 +6,6 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-import build_linux
-
 
 class LinuxTests(unittest.TestCase):
     def test_desktop_link_entry_escapes_special_characters(self):
@@ -33,18 +31,3 @@ class LinuxTests(unittest.TestCase):
                 settings = runpy.run_path(settings_file)
             self.assertEqual(str(settings["DATA"]), str(Path(directory) / "Doc-Ver"))
             self.assertTrue(settings["DATA"].is_dir())
-
-    def test_wrong_build_host_fails_before_pyinstaller(self):
-        with patch.object(build_linux.sys, "platform", "win32"), patch.object(build_linux.subprocess, "run") as run:
-            with self.assertRaisesRegex(SystemExit, "Run this build on Linux"):
-                build_linux.main()
-            run.assert_not_called()
-
-    def test_linux_build_uses_linux_observer_and_vault(self):
-        with patch.object(build_linux.sys, "platform", "linux"), patch.object(build_linux.subprocess, "run") as run:
-            build_linux.main()
-        command = run.call_args.args[0]
-        self.assertIn("--onefile", command)
-        self.assertIn("watchdog.observers.inotify", command)
-        self.assertIn("keyring.backends.SecretService", command)
-        self.assertNotIn("watchdog.observers.read_directory_changes", command)

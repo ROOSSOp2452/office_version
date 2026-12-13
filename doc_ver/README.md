@@ -16,19 +16,13 @@ publication. Portable `Doc-Ver.zip` must be fully extracted before launching.
 
 ## Linux executable
 
-The public download page lists published Linux artifacts from persistent release storage. Docker releases use `DocVer-linux-x64`; the legacy native build command below continues to produce `dist/linux/Doc-Ver`. The old hard-coded executable settings no longer control public downloads.
-
-Build on Linux using Linux Python 3.12 or newer, on the same CPU architecture as the target computers. Windows cannot directly build a Linux binary with PyInstaller. From `doc_ver`:
-
-```bash
-python3 -m venv venv-linux
-venv-linux/bin/python -m pip install -r requirements.txt
-venv-linux/bin/python build_linux.py
-venv-linux/bin/python -m tests.linux_packaged_check
-./dist/linux/Doc-Ver
-```
-
-The output `dist/linux/Doc-Ver` is a single native executable with Python bundled; Linux executables do not use the `.exe` extension. After downloading or copying it, run `chmod +x Doc-Ver` if needed, then `./Doc-Ver`. Build on the oldest Linux distribution you intend to support; the target must provide compatible system libraries and a graphical desktop with Qt's system dependencies. On Ubuntu, install `libxcb-cursor0` if Qt reports a missing xcb platform dependency. The build produced in this workspace uses x86-64 Linux with glibc 2.39 (Ubuntu 24.04); older distributions require a separate compatible build. When building through WSL, keep the virtual environment on Linux's native filesystem for faster packaging.
+The public download page lists published Linux artifacts from persistent release
+storage. Build exclusively with the [unified Docker release system](../docs/self-hosted-releases.md).
+Extract the complete `DocVer-linux-x64.zip`, then run `chmod +x DocVer-linux-x64/DocVer-linux-x64`
+and launch that executable. The bundle contains Python and Qt dependencies; it
+targets Ubuntu 24.04 x86-64 with glibc 2.39 and the desktop graphics libraries.
+Other distributions require native compatibility testing. No newly generated
+Linux artifact has been validated merely by this documentation update.
 
 This is a portable executable. Use **Tools > Register desktop links** to opt into per-user desktop-menu and `docver://` registration after placing the executable in its permanent location, or paste the repository API URL in **File > Clone repository**.
 
@@ -191,4 +185,3 @@ python -m unittest tests.test_workflow tests.test_office_branches
 python manage.py test user --noinput
 python tests/excel_browser_check.py
 ```
-

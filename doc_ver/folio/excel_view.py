@@ -1,14 +1,50 @@
 """Virtual native spreadsheet comparison (only visible indexes are painted)."""
-from PySide6.QtCore import QAbstractTableModel, Qt, Signal
+from PySide6.QtCore import QAbstractTableModel, Qt, Signal, QTimer
 from PySide6.QtGui import QColor, QFont, QPen, QTextDocument
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTableView,
                               QTabBar, QLabel, QPushButton, QComboBox, QSplitter,
-                              QStyledItemDelegate, QStyleOptionViewItem, QStyle)
+                              QStyledItemDelegate, QStyleOptionViewItem, QStyle, QCheckBox)
 from openpyxl.utils import get_column_letter, range_boundaries, coordinate_to_tuple
 from .excel import preview
 
 COLORS = {"Added": "#dafbe1", "Deleted": "#ffebe9", "Modified": "#fff8c5",
-          "Cell formatting": "#ddf4ff", "Conflict": "#fbefff"}
+          "Moved": "#ddf4ff", "Cell formatting": "#fbefff", "Conflict": "#fbefff"}
+
+
+def prepare_preview(before, after, changes):
+    """Project revised cell locations back onto the original grid."""
+    from .excel import open_book, cells, axis_map
+    books = [preview(before), preview(after)]
+    original_rows = [list(row) for row in changes]
+    a = b = None
+    try:
+        a, b = open_book(before), open_book(after)
+        if a and b:
+            aliases = {r[3]: r[4] for r in changes if r[1] == "Worksheet name"}
+            mappings = {}
+            for old in a.worksheets:
+                name = aliases.get(old.title, old.title)
+                if name not in b.sheetnames:
+                    continue
+                ac, bc = cells(old), cells(b[name])
+                rm, _, _ = axis_map(ac, bc, 0)
+                cm, _, _ = axis_map(ac, bc, 1)
+                mappings[name] = ({v: k for k, v in rm.items()}, {v: k for k, v in cm.items()})
+            for row in original_rows:
+                name, _, ref = row[2].rpartition("!")
+                if name not in mappings:
+                    continue
+                rm, cm = mappings[name]
+                if row[1] in ("Cell", "Cell formatting"):
+                    r, c = coordinate_to_tuple(ref)
+                    row[2] = f"{name}!{get_column_letter(cm.get(c, c))}{rm.get(r, r)}"
+                elif row[0] == "Moved" and row[1] in ("Row", "Column"):
+                    row[2] = f"{name}!{row[3] if row[1] == 'Row' else get_column_letter(int(row[3]))}"
+        return books, original_rows
+    finally:
+        for book in (a, b):
+            if book:
+                book.close()
 
 
 class CellDelegate(QStyledItemDelegate):
@@ -99,6 +135,9 @@ class ExcelView(QWidget):
     def __init__(self, staging=False, parent=None):
         super().__init__(parent)
         self.changes, self.names, self.books = [], [], []
+        self.future = None
+        self.preview_timer = QTimer(self)
+        self.preview_timer.timeout.connect(self.poll_preview)
         self.position = -1
         layout = QVBoxLayout(self)
         bar = QHBoxLayout()
@@ -106,6 +145,14 @@ class ExcelView(QWidget):
         self.mode.addItems(["Unified", "Side by side"])
         self.mode.currentIndexChanged.connect(lambda i: self.tables[0].setVisible(bool(i)))
         bar.addWidget(self.mode)
+        self.filter = QComboBox()
+        self.filter.addItems(["All changes", "Added", "Deleted", "Modified", "Moved", "Formatting"])
+        self.filter.currentTextChanged.connect(self.refresh_tabs)
+        bar.addWidget(self.filter)
+        self.unchanged = QCheckBox("Show unchanged sheets")
+        self.unchanged.setChecked(True)
+        self.unchanged.toggled.connect(self.refresh_tabs)
+        bar.addWidget(self.unchanged)
         for title, delta in (("Previous change", -1), ("Next change", 1)):
             control = QPushButton(title)
             control.clicked.connect(lambda checked=False, d=delta: self.navigate(d))
@@ -143,18 +190,63 @@ class ExcelView(QWidget):
             first.verticalScrollBar().valueChanged.connect(second.verticalScrollBar().setValue)
             first.horizontalScrollBar().valueChanged.connect(second.horizontalScrollBar().setValue)
         self.tables[0].hide()
+        self.mode.setCurrentIndex(1)
         layout.addWidget(split)
         self.tabs = QTabBar()
         self.tabs.setExpanding(False)
         self.tabs.currentChanged.connect(self.show_sheet)
         layout.addWidget(self.tabs)
-        layout.addWidget(QLabel("Green: added · Red: deleted · Yellow: value/formula · Blue: formatting · Purple: conflict"))
+        layout.addWidget(QLabel("Green: added · Red: deleted · Yellow: value/formula · Blue: moved · Purple: formatting/conflict"))
 
-    def display(self, before, after, changes):
-        self.books = [preview(before), preview(after)]
+    def display_async(self, before, after, changes):
+        from .office_view import _workers
+        if self.future:
+            self.future.cancel()
+        self.info.setText("Preparing spreadsheet preview…")
+        self.preview_restore_enabled = self.restore_button.isEnabled()
+        self.restore_button.setEnabled(False)
+        self.changes = []
+        for table in self.tables:
+            table.setEnabled(False)
+        self.pending_changes = changes
+        self.future = _workers.submit(prepare_preview, before, after, changes)
+        self.preview_timer.start(50)
+
+    def poll_preview(self):
+        if not self.future or not self.future.done():
+            return
+        self.preview_timer.stop()
+        future, self.future = self.future, None
+        try:
+            self.display(None, None, self.pending_changes, books=future.result())
+            self.restore_button.setEnabled(self.preview_restore_enabled)
+            for table in self.tables:
+                table.setEnabled(True)
+        except Exception as error:
+            self.info.setText(f"Spreadsheet preview unavailable: {error}")
+
+    def display(self, before, after, changes, books=None):
+        self.books, self.original_changes = books if books is not None else prepare_preview(before, after, changes)
         self.changes = changes
         self.position = -1
-        self.names = list(dict.fromkeys(s["name"] for book in reversed(self.books) for s in book["sheets"]))
+        self.refresh_tabs()
+        self.info.setText(" ".join(dict.fromkeys(w for b in self.books for w in b["warnings"])))
+
+    def filtered_changes(self):
+        from .comparison import category
+        selected = self.filter.currentText()
+        return [r for r in self.changes if selected == "All changes" or category(r) == selected]
+
+    def refresh_tabs(self):
+        if not self.books:
+            return
+        changes = self.filtered_changes()
+        names = list(dict.fromkeys(s["name"] for book in reversed(self.books) for s in book["sheets"]))
+        # Renamed worksheets are a paired tab, not a deleted and added sheet.
+        aliases = {r[3]: r[4] for r in self.changes if r[1] == "Worksheet name"}
+        names = list(dict.fromkeys(aliases.get(name, name) for name in names))
+        self.names = [name for name in names if self.unchanged.isChecked() or
+                      any(r[2] == name or r[2].rsplit("!", 1)[0] == name for r in changes)]
         self.tabs.blockSignals(True)
         while self.tabs.count():
             self.tabs.removeTab(0)
@@ -164,18 +256,27 @@ class ExcelView(QWidget):
             if count:
                 self.tabs.setTabTextColor(self.tabs.count()-1, QColor("#9a6700"))
         self.tabs.blockSignals(False)
-        self.show_sheet(0)
-        self.info.setText(" ".join(dict.fromkeys(w for b in self.books for w in b["warnings"])))
+        if self.names:
+            self.show_sheet(0)
+        else:
+            for table in self.tables:
+                table.setModel(SheetModel(dict(name="", rows=0, columns=0, cells={}), [], table))
 
     def show_sheet(self, index):
         if not self.names or index < 0:
             return
         name = self.names[index]
-        for table, book in zip(self.tables, self.books):
-            sheet = next((s for s in book["sheets"] if s["name"] == name),
+        for side, (table, book) in enumerate(zip(self.tables, self.books)):
+            source_name = next((r[3] for r in self.changes if r[1] == "Worksheet name" and r[4] == name), name) if side == 0 else name
+            sheet = next((s for s in book["sheets"] if s["name"] == source_name),
                          dict(name=name, rows=30, columns=12, cells={}, heights={}, widths={}, merges=[]))
             previous = table.model()
-            table.setModel(SheetModel(sheet, self.changes, table))
+            from .comparison import category
+            rows = self.filtered_changes() if side else [r for r in self.original_changes if self.filter.currentText() == "All changes" or category(r) == self.filter.currentText()]
+            if source_name != name:
+                rows = [[r[0], r[1], source_name + r[2][len(name):] if r[2] == name or r[2].startswith(name+"!") else r[2], *r[3:]] for r in rows]
+            rows = [r for r in rows if r[0] != ("Added" if side == 0 else "Deleted")]
+            table.setModel(SheetModel(sheet, rows, table))
             if previous:
                 previous.deleteLater()
             table.clearSpans()
@@ -194,13 +295,13 @@ class ExcelView(QWidget):
                 table.setSpan(r-1, c-1, rr-r+1, cc-c+1)
 
     def selected(self):
-        if not self.names:
+        if self.future or not self.names:
             return []
         name = self.names[self.tabs.currentIndex()]
         ranges = self.tables[1].selectionModel().selection()
         scope = self.scope.currentText()
         result = []
-        for change in self.changes:
+        for change in self.filtered_changes():
             if scope == "Workbook":
                 result.append(tuple(change))
                 continue
@@ -219,23 +320,29 @@ class ExcelView(QWidget):
     def detail(self, index):
         ref = f"{get_column_letter(index.column()+1)}{index.row()+1}"
         name = self.names[self.tabs.currentIndex()]
-        rows = [r for r in self.changes if r[2] == name + "!" + ref]
+        source = self.original_changes if index.model() is self.tables[0].model() else self.changes
+        rows = [self.changes[i] for i, r in enumerate(source) if r[2] == name + "!" + ref]
         values = [t.model().sheet["cells"].get(ref, {}) for t in self.tables]
-        self.info.setText(f"{name}!{ref}  |  {', '.join(r[1] + ': ' + r[0] for r in rows)}\nPrevious: {values[0].get('raw', '')}\nCurrent: {values[1].get('raw', '')}")
+        cell = next((r for r in rows if r[1] == "Cell"), None)
+        original, modified = cell[3:] if cell else (values[0].get('raw', ''), values[1].get('raw', ''))
+        self.info.setText(f"{name}!{ref}  |  {', '.join(r[1] + ': ' + r[0] for r in rows)}\nPrevious: {original}\nCurrent: {modified}")
 
     def navigate(self, delta):
-        if not self.changes:
+        changes = self.filtered_changes()
+        if not changes:
             return
-        self.position = (self.position + delta) % len(self.changes)
-        row = self.changes[self.position]
+        self.position = (self.position + delta) % len(changes)
+        row = changes[self.position]
         name, _, ref = row[2].rpartition("!")
         name = name or row[2]
         if name in self.names:
             self.tabs.setCurrentIndex(self.names.index(name))
             if row[1] in ("Cell", "Cell formatting"):
                 r, c = coordinate_to_tuple(ref)
-                for table in self.tables:
-                    index = table.model().index(r-1, c-1)
+                original = self.original_changes[self.changes.index(row)]
+                old_r, old_c = coordinate_to_tuple(original[2].rsplit("!", 1)[1])
+                for side, table in enumerate(self.tables):
+                    index = table.model().index((r if side else old_r)-1, (c if side else old_c)-1)
                     table.setCurrentIndex(index)
                     table.scrollTo(index)
                 self.detail(index)

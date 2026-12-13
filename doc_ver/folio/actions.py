@@ -300,7 +300,7 @@ class DesktopActions:
             layout = QVBoxLayout(dialog)
             comparison = Comparison()
             excel_conflicts = set()
-            if path.lower().endswith(".xlsx") and old and new:
+            if path.lower().endswith((".xlsx", ".xlsm")) and old and new:
                 ancestor_ids = {c.pk for c in branches.history(left)}
                 ancestor = next((c for c in branches.history(right) if c.pk in ancestor_ids), None)
                 base_snapshot = service.manifest(ancestor).get(path)
@@ -356,7 +356,7 @@ class DesktopActions:
                         self,
                         "Resolve text change",
                         f"{part}, element {index}\nBase: {original}\nCurrent: {current}\nIncoming: {incoming}",
-                        ["Current", "Incoming", "Manual value"] if path.lower().endswith(".xlsx") else ["Current", "Incoming"],
+                        ["Current", "Incoming", "Manual value"] if path.lower().endswith((".xlsx", ".xlsm")) else ["Current", "Incoming"],
                         0,
                         False,
                     )

@@ -3,7 +3,7 @@ from itertools import zip_longest
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import ZipFile, BadZipFile
 
 from openpyxl import load_workbook
 from pptx import Presentation
@@ -91,9 +91,12 @@ def units(data, suffix):
     return values
 
 
-def compare_file(path, before, after):
+def _compare_legacy(path, before, after):
     suffix = Path(path).suffix.lower()
-    if suffix == ".xlsx":
+    if suffix == ".pptx":
+        from .powerpoint import compare as compare_powerpoint
+        return compare_powerpoint(before, after)
+    if suffix in (".xlsx", ".xlsm"):
         from .excel import compare as compare_excel
         return compare_excel(before, after)
     if suffix == ".docx":
@@ -132,8 +135,10 @@ def compare_file(path, before, after):
         if not before or not after:
             return rows
         old, new = units(before, suffix), units(after, suffix)
+        from .word_structure import compare as compare_properties
+        rows.extend(compare_properties(before, after))
         for kind, location in sorted(old.keys() | new.keys()):
-            if kind == "Package part" or old.get((kind, location)) == new.get((kind, location)):
+            if kind in {"Package part", "Run formatting", "Paragraph formatting"} or old.get((kind, location)) == new.get((kind, location)):
                 continue
             key = kind, location
             rows.append(
@@ -164,3 +169,36 @@ def compare_file(path, before, after):
             action = "Added" if key not in old else "Deleted" if key not in new else "Modified"
             rows.append([action, *key, old.get(key, ""), new.get(key, "")])
     return rows
+
+
+# The public entry point and five-column row schema remain compatible with
+# existing snapshots, Django callers, partial staging and merge workflows.
+PROCESSORS = {}
+
+
+class InvalidOfficePackage(ValueError, BadZipFile):
+    """Readable parse error retaining the existing incomplete-save contract."""
+
+
+def register(suffix, processor):
+    PROCESSORS[suffix.lower()] = processor
+
+
+def compare_file(path, before, after):
+    suffix = Path(path).suffix.lower()
+    processor = PROCESSORS.get(suffix)
+    if processor is None:
+        raise ValueError(f"Comparison is not supported for {suffix or 'this file type'}.")
+    from zipfile import BadZipFile
+    try:
+        return processor(before, after)
+    except (BadZipFile, etree.XMLSyntaxError, KeyError, EOFError) as error:
+        raise InvalidOfficePackage("The document is damaged, encrypted or is not a supported Office package.") from error
+
+
+from .excel import compare as _compare_excel
+from .powerpoint import compare as _compare_powerpoint
+register(".docx", lambda before, after: _compare_legacy("document.docx", before, after))
+register(".xlsx", _compare_excel)
+register(".xlsm", _compare_excel)
+register(".pptx", _compare_powerpoint)

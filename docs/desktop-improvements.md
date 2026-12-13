@@ -28,27 +28,15 @@ replace the repository store, Django application labels, or commit graph.
   preserves the desktop authorization destination. State, PKCE, short-lived codes,
   single-use code redemption and refresh-token rotation remain enforced.
 - `desktop/installer.iss`, `desktop/build.spec`, `docker/build-desktop.py`, Windows
-  Dockerfile and release worker: per-user Inno Setup wizard, `Doc-Ver.exe`,
+  unified Dockerfile and release worker: per-user Inno Setup wizard, `Doc-Ver.exe`,
   `Doc-Ver-Setup.exe`, shortcuts, registered links and uninstaller. The signed
   manifest validator also accepts older portable releases for update compatibility.
 
-## Build on Windows
+## Build with Docker on Ubuntu
 
-Install the project requirements and Inno Setup from its
-[official download page](https://jrsoftware.org/inno-setup/downloads).
-From the repository root, using the existing virtual environment:
-
-```powershell
-$env:DOCVER_VERSION = '1.2.0'
-$env:DOCVER_SOURCE_ROOT = (Get-Location).Path
-$env:DOCVER_OUTPUT_DIR = Join-Path (Get-Location) 'build_work\release'
-$env:DOCVER_PACKAGING = 'onedir'
-$env:DOCVER_ISCC = 'C:\Path\To\Inno Setup\ISCC.exe'
-.\.venv\Scripts\python.exe docker/build-desktop.py
-```
-
-Both packaging modes produce the wizard. `onedir` additionally produces
-`Doc-Ver.zip`; `onefile` additionally produces the portable `Doc-Ver.exe`.
+Use the [unified build and release guide](self-hosted-releases.md). Native desktop
+build commands have been removed. Both Windows payload modes produce the wizard;
+Linux produces a downloadable ZIP containing the executable and dependencies.
 The wizard includes the bundled Qt runtime and platform plugins. It shows welcome,
 directory, shortcut tasks, confirmation, progress and completion screens; launch
 is optional. No project license is supplied, so no license agreement is invented.
@@ -57,15 +45,14 @@ future upgrades. Uninstallation removes installed application files, not history
 repositories, preferences or credentials. Older custom-installer binaries are not
 automatically deleted; their data is reused by the new application.
 
-For Docker, set the verified `INNO_SHA256` and `INNO_VERSION` build arguments in
-`.env`, alongside the existing verified Python checksum. Compiler installation
-happens during image preparation; artifact builds remain offline. Windows
-`onefile` jobs publish the wizard through the existing release pipeline; `onedir`
-jobs publish the portable ZIP. Publication still requires native acceptance.
+Set the verified image and installer inputs in `.env`. Compiler installation
+happens during image preparation; artifact builds remain offline. All Windows
+jobs publish the wizard. Publication still requires native acceptance.
 
-Set `DOCVER_SERVER_URL` in the desktop environment or enter your HTTPS origin in
-first-run setup. There is no fabricated production URL or implicit localhost
-fallback. Loopback HTTP remains supported explicitly for development and callbacks.
+Set `DOCVER_SERVER_URL` in the build host `.env`; the job captures it and packaging
+embeds it in the executable. Users can override it in first-run setup or the desktop
+environment. The example explicitly uses loopback HTTP for development; configure
+your HTTPS origin before production distribution.
 
 ## Supported granularity and limits
 
