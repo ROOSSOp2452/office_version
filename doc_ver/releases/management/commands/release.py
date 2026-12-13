@@ -52,6 +52,8 @@ class Command(BaseCommand):
                     artifact.validation_notes, artifact.validated_at = options["notes"], timezone.now()
                     artifact.save()
                     services.audit(release, None, "native_validation", options["notes"])
-            self.stdout.write(self.style.SUCCESS(f"{action}: {version}"))
+            from django.conf import settings
+            state = "queued" if action in ("publish", "rollback") and not settings.RELEASE_WRITE_ENABLED else "recorded"
+            self.stdout.write(self.style.SUCCESS(f"{action} {state}: {version}"))
         except (ValidationError, ApplicationRelease.DoesNotExist) as error:
             raise CommandError(str(error)) from error

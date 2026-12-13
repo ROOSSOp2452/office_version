@@ -1,5 +1,9 @@
 # Host-managed website, Docker-only desktop builds
 
+For a completely fresh Ubuntu 24.04 server, use [the production setup guide](ubuntu-production.md).
+The upgrade notes below apply to an existing deployment. Publication/deletion now run as queued worker operations.
+
+
 Django, Gunicorn, Nginx and the database remain existing host services. Nothing in
 this deployment starts or migrates them into containers. Docker is used only to
 prepare a desktop build environment and run desktop packaging jobs. Do not run
@@ -9,8 +13,7 @@ old Compose commands or remove existing Docker volumes as part of this upgrade.
 
 One `docker/Dockerfile` contains isolated `/opt/linux` Python and Windows Python
 under Wine, PyInstaller, Qt and Inno Setup. Build with Docker Engine on an x86-64
-Ubuntu host. `DOCVER_PLATFORM=windows|linux` selects the runtime. Ordinary source
-changes do not rebuild the image: the worker exports an allowlist from a full Git
+Ubuntu host. `BUILD_PLATFORM=windows|linux` selects the runtime. Image preparation tags `docver-builder:<full_source_commit>` and reuses an identical toolchain for source-only changes; the worker exports an allowlist from a full Git
 commit into a temporary read-only mount. No working tree, server settings, `.env`,
 database, repository data or private signing key is mounted in the builder.
 
@@ -81,9 +84,11 @@ sudo groupadd --system docver-releases
 sudo useradd --system --create-home --user-group --groups docver-releases docver-build
 sudo usermod -aG docker docver-build
 sudo install -d -o docver-build -g docver-releases -m 0750 /opt/docver/data/work /opt/docver/data/cache
-sudo install -d -o docver-build -g docver-releases -m 2775 /opt/docver/data/releases /opt/docver/data/logs
-sudo install -d -o root -g docver-build -m 0750 /opt/docver/config
-sudo usermod -aG docver-releases YOUR_EXISTING_WEB_USER
+sudo groupadd --system docver-logs
+sudo install -d -o docver-build -g docver-releases -m 2750 /opt/docver/data/releases
+sudo install -d -o docver-build -g docver-logs -m 2750 /opt/docver/data/logs
+sudo install -d -o root -g root -m 0755 /opt/docver/config
+sudo usermod -aG docver-releases,docver-logs YOUR_EXISTING_WEB_USER
 sudo usermod -aG docver-releases www-data
 python3 -m venv /opt/docver/worker-venv
 /opt/docver/worker-venv/bin/pip install -r /opt/docver/source/docker/requirements.backend.txt
@@ -94,8 +99,8 @@ for separately owned host services. If using SQLite, explicitly provision shared
 database directory access in the unit's `ReadWritePaths` and permissions; do not
 point it at a new empty database. The worker needs read-only access to the trusted
 Git repository including `.git`; use a root-owned checkout readable by the worker.
-If ownership differs, run `sudo git config --system --add safe.directory /opt/docver/source`
-for this root-owned trusted checkout (the unit hides user home directories).
+The worker unit supplies a process-local Git safe.directory setting for the
+root-owned trusted checkout; no shared Git configuration is changed.
 The worker cannot fetch commits: operators must deploy them first.
 
 Merge release variables from `.env.example` into the existing host environment;
@@ -103,12 +108,12 @@ never replace existing DB credentials with the examples. Store the worker's copy
 at `/opt/docver/config/worker.env` (root:docver-build, mode 0640, separate from
 the docver-releases group used by download readers). The web
 service needs its existing database settings plus release settings, but no Docker
-access. Shell wrappers load `.env` or `DOCVER_ENV_FILE`; this is an administrator-owned
+access or private signing key. Keep DOCVER_RELEASE_WRITER=0 in the web service; only the worker unit enables writes. Shell wrappers load `.env` or `DOCVER_ENV_FILE`; this is an administrator-owned
 file of shell assignments, also compatible with systemd EnvironmentFile. Quote
 spaces and special characters. The application does not implicitly load `.env`.
 
-`DOCVER_SERVER_URL` is required when queuing builds. The supplied explicit local
-value is `http://127.0.0.1:8000`; change it to your HTTPS origin before distribution.
+`DOCVER_SERVER_URL` is required when queuing builds. The supplied production
+value is `https://doc-ver.roosso.website`; configure your own HTTPS origin for other deployments.
 The value is captured on the job and baked into `folio/build_config.py` in temporary
 source. Only HTTP loopback is allowed; remote origins require HTTPS. Changing `.env`
 later does not alter an existing executable. Users may still configure their own
@@ -139,7 +144,7 @@ sh scripts/prepare-builders.sh
 # Copy the printed BUILD_IMAGE=sha256:... to both host environments.
 git rev-parse HEAD
 # Copy this reviewed full commit to RELEASE_SOURCE_COMMIT in both environments.
-docker image save docver-desktop-builder:prepared -o /your/backup/docver-builder.tar
+docker image save "docver-builder:$RELEASE_SOURCE_COMMIT" -o /your/backup/docver-builder.tar
 ```
 
 Dependency or toolchain changes require image preparation. Source-only changes
@@ -171,7 +176,7 @@ Downloads retain the application's existing public-published-release policy.
 No Google Drive or external artifact storage is involved.
 
 The worker locks one host work directory and executes jobs sequentially. CPU,
-memory (including swap ceiling), PIDs and build timeout are constrained. It checks
+memory (BUILD_MEMORY, with the total RAM+swap ceiling set separately by BUILD_MEMORY_SWAP), PIDs and build timeout are constrained. It checks
 free staging and release space, uses a non-root UID in containers, disables build
 networking and drops capabilities. Source, output and per-platform PyInstaller
 cache mounts are distinct. Temporary containers and job directories are removed;
@@ -239,7 +244,7 @@ sh scripts/release-command.sh validate 1.3.0 --platform linux --notes 'Actual di
 sh scripts/publish-release.sh 1.3.0
 ```
 
-Stable publication requires native acceptance and verifies every checksum. Publishing
+Stable publication requires native acceptance and verifies every checksum. Worker publication
 writes `checksums.sha256` and `release.json`, then enables database-authorized downloads.
 Verify `/`, login, repository listing and `/download/` on the real host, published
 download SHA-256, byte-range downloads, and denial of a direct internal URL. No

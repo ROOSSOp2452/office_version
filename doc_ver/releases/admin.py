@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.urls import reverse
 from django.utils.html import format_html
-from .models import ApplicationRelease, ReleaseArtifact, BuildJob, DownloadLog, ReleaseActivity
+from .models import ApplicationRelease, ReleaseArtifact, BuildJob, DownloadLog, ReleaseActivity, ReleaseOperation
 
 
 class ReadOnlyAdmin(admin.ModelAdmin):
@@ -31,5 +31,5 @@ class BuildAdmin(ReadOnlyAdmin):
     list_filter = ("status", "platform")
 
 
-for model in (ReleaseArtifact, DownloadLog, ReleaseActivity):
+for model in (ReleaseArtifact, DownloadLog, ReleaseActivity, ReleaseOperation):
     admin.site.register(model, ReadOnlyAdmin)

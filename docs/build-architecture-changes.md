@@ -1,5 +1,8 @@
 # Desktop build architecture change record
 
+Historical record: the December 13 audit found the claimed Git tracking below was incomplete.
+See [the corrected deployment](ubuntu-production.md) and [current validation](production-fix-validation.md).
+
 Implemented on 2026-12-12. The website remains host-managed; Docker is used only
 for desktop packaging. One image provides isolated Linux and Wine/Windows Python.
 Jobs pin source commit, image identity and the base URL from the host environment.
@@ -28,7 +31,7 @@ Verified base image/installer inputs, an immutable image ID, a committed source
 snapshot and deployment signing configuration remain operator setup requirements.
 
 The build-time base URL is configured by `DOCVER_SERVER_URL` in `.env`; the example
-uses explicit loopback HTTP per the current development requirement. Other origins
+now uses the production HTTPS origin (the historical implementation used loopback HTTP). Other origins
 require HTTPS. Server secrets are not forwarded to containers or bundled clients.
 
 ## Deployment and future releases

@@ -38,6 +38,7 @@ class ReleaseArtifact(models.Model):
     relative_path = models.CharField(max_length=200)
     file_size = models.PositiveBigIntegerField()
     sha256 = models.CharField(max_length=64, validators=[RegexValidator(r"\A[0-9a-f]{64}\Z")])
+    update_key_sha256 = models.CharField(max_length=64, blank=True)
     download_count = models.PositiveBigIntegerField(default=0)
     build_status = models.CharField(max_length=12, default="succeeded", choices=STATES)
     packaging = models.CharField(max_length=8, default="onefile", choices=[("onefile", "Single file"), ("onedir", "Directory archive")])
@@ -77,6 +78,21 @@ class DownloadLog(models.Model):
     timestamp = models.DateTimeField(auto_now_add=True, db_index=True)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     status = models.CharField(max_length=20, default="authorized")
+
+
+class ReleaseOperation(models.Model):
+    """Filesystem mutations requested by the web service, executed by the worker."""
+    release = models.ForeignKey(ApplicationRelease, null=True, on_delete=models.SET_NULL, related_name="operations")
+    action = models.CharField(max_length=12, choices=[("publish", "Publish"), ("delete", "Delete")])
+    status = models.CharField(max_length=12, choices=STATES, default="queued", db_index=True)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True)
+    error = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["created_at", "pk"]
+        constraints = [models.UniqueConstraint(fields=["release"], condition=Q(status__in=["queued", "running"]), name="one_active_release_operation")]
 
 
 class ReleaseActivity(models.Model):

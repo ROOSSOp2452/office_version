@@ -1,0 +1,24 @@
+[Unit]
+Description=Doc-Ver host website
+After=network-online.target postgresql.service
+
+[Service]
+User=docver-web
+Group=docver-web
+SupplementaryGroups=docver-releases docver-logs
+WorkingDirectory=/opt/docver/source/doc_ver
+EnvironmentFile=/opt/docver/config/web.env
+Environment=DOCVER_RELEASE_WRITER=0 PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/docver/worker-venv/bin/gunicorn doc_ver.wsgi:application --bind 127.0.0.1:8013 --workers 1 --threads 2 --timeout 120 --access-logfile - --error-logfile -
+Restart=on-failure
+RestartSec=5
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/docver/data/media /opt/docver/data/internal-history /opt/docver/data/graphs
+InaccessiblePaths=/var/run/docker.sock /opt/docver/secrets /opt/docver/data/work /opt/docver/data/cache
+
+[Install]
+WantedBy=multi-user.target

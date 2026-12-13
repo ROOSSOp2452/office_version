@@ -12,7 +12,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from .models import ApplicationRelease, BuildJob, ReleaseActivity, version_validator
+from .models import ApplicationRelease, BuildJob, ReleaseActivity, ReleaseOperation, version_validator
 
 
 def build_configuration(image, server):
@@ -57,6 +57,8 @@ def enqueue(release, platforms, actor=None, rebuild=False, packaging="onefile"):
         raise ValidationError("Only trusted release administrators can initiate builds.")
     release = ApplicationRelease.objects.select_for_update().get(pk=release.pk)
     version_validator(release.version)
+    if release.operations.filter(status__in=["queued", "running"]).exists():
+        raise ValidationError("Wait for the pending release operation before building.")
     commit = settings.RELEASE_SOURCE_COMMIT
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValidationError("Configure RELEASE_SOURCE_COMMIT with a trusted full Git commit first.")
@@ -118,11 +120,43 @@ def signed(payload):
     return payload
 
 
+def public_key_digest(data):
+    from cryptography.hazmat.primitives.serialization import load_pem_public_key, Encoding, PublicFormat
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    key = load_pem_public_key(data)
+    if not isinstance(key, Ed25519PublicKey):
+        raise ValidationError("Desktop updates require an Ed25519 public key.")
+    return hashlib.sha256(key.public_bytes(Encoding.Raw, PublicFormat.Raw)).hexdigest()
+
+
+def signing_key_digest():
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key, Encoding, PublicFormat
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    if not settings.RELEASE_SIGNING_KEY:
+        raise ValidationError("Configure RELEASE_SIGNING_KEY first.")
+    key = load_pem_private_key(Path(settings.RELEASE_SIGNING_KEY).read_bytes(), password=None)
+    if not isinstance(key, Ed25519PrivateKey):
+        raise ValidationError("Manifest signing requires an Ed25519 private key.")
+    return hashlib.sha256(key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).hexdigest()
+
+
+def queue_operation(release, action, actor):
+    if actor is not None and not (actor.is_active and actor.is_staff and actor.has_perm("releases.change_applicationrelease")):
+        raise ValidationError("Only release administrators can request release operations.")
+    if release.operations.filter(status__in=["queued", "running"]).exists():
+        raise ValidationError("A release operation is already pending.")
+    operation = ReleaseOperation.objects.create(release=release, action=action, requested_by=actor)
+    audit(release, actor, action + "_queued", f"Operation {operation.pk}")
+    return operation
+
+
 @transaction.atomic
 def publish(release, actor=None):
     # Serialize latest transitions using the existing channel rows, in a stable order.
     list(ApplicationRelease.objects.select_for_update().order_by("pk"))
     release.refresh_from_db()
+    if not settings.RELEASE_WRITE_ENABLED:
+        return queue_operation(release, "publish", actor)
     artifacts = list(release.artifacts.all())
     if not artifacts or release.jobs.filter(status__in=["queued", "running", "failed", "cancelled"]).exclude(
         platform__in=[a.platform for a in artifacts]).exists() or release.jobs.filter(status__in=["queued", "running"]).exists():
@@ -130,6 +164,8 @@ def publish(release, actor=None):
     payloads = {}
     for artifact in artifacts:
         verify(artifact)
+        if settings.RELEASE_REQUIRE_SIGNATURE and artifact.update_key_sha256 != signing_key_digest():
+            raise ValidationError("Artifact update key does not match the manifest signer; build with the provisioned public key.")
         if release.channel == "stable" and (not artifact.validated_at or not artifact.validation_notes):
             raise ValidationError("Record native OS acceptance results for every artifact first.")
         payloads[artifact.platform] = signed({
@@ -155,6 +191,8 @@ def publish(release, actor=None):
 @transaction.atomic
 def unpublish(release, actor=None):
     release = ApplicationRelease.objects.select_for_update().get(pk=release.pk)
+    if release.operations.filter(status__in=["queued", "running"]).exists():
+        raise ValidationError("Wait for the pending release operation before withdrawing.")
     release.status, release.is_latest = "withdrawn", False
     release.save(update_fields=["status", "is_latest"])
     audit(release, actor, "unpublished")
@@ -165,6 +203,8 @@ def delete_release(release, actor=None):
     release = ApplicationRelease.objects.select_for_update().get(pk=release.pk)
     if release.status == "published" or release.is_latest or release.jobs.filter(status__in=["queued", "running"]).exists():
         raise ValidationError("Unpublish first; active builds and published releases cannot be deleted.")
+    if not settings.RELEASE_WRITE_ENABLED:
+        return queue_operation(release, "delete", actor)
     folder = release_path("v" + release.version)
     if folder.exists():
         shutil.rmtree(folder)

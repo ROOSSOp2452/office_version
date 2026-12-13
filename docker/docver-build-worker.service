@@ -9,6 +9,8 @@ Group=docver-build
 SupplementaryGroups=docker docver-releases
 WorkingDirectory=/opt/docver/source/doc_ver
 EnvironmentFile=/opt/docver/config/worker.env
+Environment=DOCVER_RELEASE_WRITER=1
+Environment=PYTHONDONTWRITEBYTECODE=1 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/opt/docver/source
 ExecStart=/opt/docver/worker-venv/bin/python manage.py release_worker
 Restart=on-failure
 RestartSec=10

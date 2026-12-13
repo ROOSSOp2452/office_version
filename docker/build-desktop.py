@@ -48,6 +48,10 @@ with tempfile.TemporaryDirectory(prefix="docver-build-") as temporary:
         icon = base / "doc_ver/static/dashboard/assets/images/favicon.ico"
     shutil.copyfile(icon, source / "app.ico")
     shutil.copyfile(base / "desktop/update-public-key.pem", source / "folio/update-public-key.pem")
+    from cryptography.hazmat.primitives.serialization import load_pem_public_key
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    if not isinstance(load_pem_public_key((source / "folio/update-public-key.pem").read_bytes()), Ed25519PublicKey):
+        raise SystemExit("Provision a valid Ed25519 desktop public update key before building")
     (source / "folio/version.py").write_text(f'VERSION = {version!r}\n', encoding="utf-8")
     (source / "folio/build_config.py").write_text(
         f'SERVER_URL = {server!r}\nSOURCE_COMMIT = {commit!r}\n', encoding="utf-8")

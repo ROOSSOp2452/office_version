@@ -17,7 +17,7 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase, SimpleTestCase, Client
 from django.utils import timezone
 
-from .models import ApplicationRelease, ReleaseArtifact, BuildJob, DownloadLog
+from .models import ApplicationRelease, ReleaseArtifact, BuildJob, DownloadLog, ReleaseOperation
 from . import services, worker
 
 
@@ -33,7 +33,7 @@ class ReleaseTests(TestCase):
         self.config = self.settings(RELEASE_ROOT=root / "releases", BUILD_WORK_ROOT=root / "work", BUILD_LOG_ROOT=root / "logs",
             BUILD_CACHE_ROOT=root / "cache", RELEASE_SOURCE_COMMIT="a" * 40, RELEASE_SIGNING_KEY=str(keyfile),
             BUILD_IMAGE="sha256:" + "b" * 64, DOCVER_SERVER_URL="https://docver.example.com",
-            RELEASE_REQUIRE_SIGNATURE=True, BUILD_MIN_FREE_BYTES=0)
+            RELEASE_REQUIRE_SIGNATURE=True, RELEASE_WRITE_ENABLED=True, BUILD_MIN_FREE_BYTES=0)
         self.config.enable()
         self.addCleanup(self.config.disable)
         self.admin = get_user_model().objects.create_user(username="releaseadmin", email="admin@example.com", mobile="+15555550101",
@@ -41,9 +41,14 @@ class ReleaseTests(TestCase):
         self.release = ApplicationRelease.objects.create(version="2.0.0", title="Test", notes="Test release")
         def export(commit, destination):
             destination.mkdir()
+            (destination / "desktop").mkdir()
+            (destination / "desktop/update-public-key.pem").write_bytes(self.public)
         self.export = patch.object(worker, "export_source", side_effect=export)
         self.export.start()
         self.addCleanup(self.export.stop)
+        self.images = patch.object(worker, "verify_image")
+        self.images.start()
+        self.addCleanup(self.images.stop)
         # The host worker runs outside TestCase's enclosing transaction. Closing a
         # file-backed SQLite connection here would destroy that test transaction.
         self.connections = patch.object(worker, "close_old_connections")
@@ -58,7 +63,7 @@ class ReleaseTests(TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"release artifact fixture")
         return ReleaseArtifact.objects.create(release=release, platform=platform, filename=filename, relative_path=relative,
-            file_size=path.stat().st_size, sha256=services.digest(path),
+            file_size=path.stat().st_size, sha256=services.digest(path), update_key_sha256=services.public_key_digest(self.public),
             validated_at=timezone.now() if accepted else None, validation_notes="Ubuntu native workflows passed" if accepted else "")
 
     def test_version_and_traversal_rejected(self):
@@ -68,6 +73,64 @@ class ReleaseTests(TestCase):
                 self.release.full_clean()
         with self.assertRaises(ValidationError):
             services.release_path("../private.pem")
+
+    def test_web_publication_queues_without_filesystem_writes(self):
+        self.artifact()
+        with self.settings(RELEASE_WRITE_ENABLED=False), patch.object(services, "atomic_write") as write:
+            operation = services.publish(self.release, self.admin)
+            write.assert_not_called()
+            self.assertEqual(operation.status, "queued")
+            self.release.refresh_from_db()
+            self.assertEqual(self.release.status, "draft")
+            with self.assertRaises(ValidationError):
+                services.enqueue(self.release, ["windows"], self.admin)
+        worker.run_operation(worker.claim_operation())
+        operation.refresh_from_db()
+        self.release.refresh_from_db()
+        self.assertEqual(operation.status, "succeeded", operation.error)
+        self.assertEqual(self.release.status, "published")
+
+    def test_web_deletion_is_worker_owned(self):
+        artifact = self.artifact()
+        path = services.release_path(artifact.relative_path)
+        with self.settings(RELEASE_WRITE_ENABLED=False):
+            operation = services.delete_release(self.release, self.admin)
+        self.assertTrue(path.exists())
+        worker.run_operation(worker.claim_operation())
+        operation.refresh_from_db()
+        self.assertEqual(operation.status, "succeeded", operation.error)
+        self.assertFalse(path.exists())
+
+    def test_signer_mismatch_blocks_publication(self):
+        artifact = self.artifact()
+        artifact.update_key_sha256 = "0" * 64
+        artifact.save()
+        with self.assertRaises(ValidationError):
+            services.publish(self.release)
+
+    def test_worker_windows_installer_and_public_platform_interface(self):
+        services.enqueue(self.release, ["windows"])
+        job = worker.claim()
+        from django.conf import settings
+        header = bytearray(2048)
+        header[:2] = b"MZ"
+        header[60:64] = struct.pack("<I", 128)
+        header[128:134] = b"PE\x00\x00\x4c\x01"
+        def start(args, **kwargs):
+            self.assertIn("BUILD_PLATFORM=windows", args)
+            self.assertIn("--network=none", args)
+            self.assertEqual(args[-1], job.builder_image)
+            output = Path(settings.BUILD_WORK_ROOT) / str(job.pk) / "output/Doc-Ver-Setup.exe"
+            output.write_bytes(header)
+            process = MagicMock(returncode=0)
+            process.poll.return_value = 0
+            return process
+        with patch.object(worker, "docker"), patch.object(worker, "remove_container"), patch.object(worker.os, "getuid", return_value=10001, create=True), patch.object(
+                worker.os, "getgid", return_value=10001, create=True), patch.object(worker.subprocess, "Popen", side_effect=start):
+            worker.run_job(job)
+        job.refresh_from_db()
+        self.assertEqual(job.status, "succeeded", job.error)
+        self.assertEqual(self.release.artifacts.get().filename, "Doc-Ver-Setup.exe")
 
     def test_build_inputs_are_captured_and_only_trusted_admin_can_enqueue(self):
         self.admin.is_staff = False
@@ -237,6 +300,7 @@ class ReleaseTests(TestCase):
         header[:6] = b"\x7fELF\x02\x01"
         header[18:20] = struct.pack("<H", 62)
         def start(*args, **kwargs):
+            self.assertIn("BUILD_PLATFORM=linux", args[0])
             import zipfile
             output = Path(settings.BUILD_WORK_ROOT) / str(job.pk) / "output/DocVer-linux-x64.zip"
             with zipfile.ZipFile(output, "w") as archive:
@@ -286,6 +350,85 @@ class ReleaseTests(TestCase):
 
 
 class BuildInputSafetyTests(SimpleTestCase):
+    def test_preparation_reuses_matching_toolchain_for_new_commit(self):
+        import importlib.util
+        import os
+        import subprocess
+        script = Path(__file__).resolve().parents[2] / "scripts/prepare-builder.py"
+        spec = importlib.util.spec_from_file_location("prepare_builder_test", script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        commit, identity = "a" * 40, "sha256:" + "b" * 64
+        commands = []
+        def run(args, **kwargs):
+            commands.append(args)
+            return MagicMock(returncode=1 if args[:3] == ["docker", "image", "inspect"] else 0)
+        def output(args, **kwargs):
+            if args[:3] == ("docker", "image", "ls"):
+                return identity + "\n"
+            if args[:2] == ["git", "show"]:
+                return b"committed toolchain file\n"
+            raise AssertionError(args)
+        env = dict(RELEASE_SOURCE_COMMIT=commit, UBUNTU_IMAGE="ubuntu:24.04@sha256:" + "c" * 64,
+                   APT_SNAPSHOT="20261212T000000Z", PYTHON_WINDOWS_SHA256="d" * 64, INNO_SHA256="e" * 64)
+        with patch.dict(os.environ, env), patch.object(module.os, "chdir"), patch.object(module.subprocess, "run", side_effect=run), patch.object(
+                module.subprocess, "check_output", side_effect=output):
+            module.main()
+        self.assertIn(["docker", "tag", identity, "docver-builder:" + commit], commands)
+        self.assertFalse(any(command[:2] == ["docker", "build"] for command in commands))
+
+    def test_image_tag_must_match_immutable_job_identity(self):
+        job = BuildJob(source_commit="a" * 40, builder_image="sha256:" + "b" * 64)
+        with patch.object(worker, "docker", side_effect=[MagicMock(stdout="sha256:" + "b" * 64), MagicMock(stdout="sha256:" + "c" * 64)]):
+            with self.assertRaises(ValidationError):
+                worker.verify_image(job)
+
+    def test_packaging_driver_platforms_and_payload_modes(self):
+        """Exercise real orchestration/archive logic; external compilers are simulated."""
+        import os
+        import runpy
+        import sys
+        import zipfile
+        driver = Path(__file__).resolve().parents[2] / "docker/build-desktop.py"
+        public = Ed25519PrivateKey.generate().public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        for platform, mode in (("win32", "onefile"), ("win32", "onedir"), ("linux", "onefile"), ("linux", "onedir")):
+            with self.subTest(platform=platform, mode=mode), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                for directory in ("doc_ver/folio/migrations", "doc_ver/packaging_hooks", "desktop", "output"):
+                    (root / directory).mkdir(parents=True)
+                for file in ("doc_ver/launch.py", "doc_ver/folio/__init__.py", "doc_ver/packaging_hooks/hook-django.py", "desktop/build.spec", "desktop/docver.ico"):
+                    (root / file).write_text("")
+                (root / "desktop/update-public-key.pem").write_bytes(public)
+                calls = []
+                def run(args, **kwargs):
+                    calls.append(args)
+                    if "PyInstaller" in args:
+                        dist = Path(args[args.index("--distpath") + 1])
+                        name = "Doc-Ver" if platform == "win32" else "DocVer-linux-x64"
+                        if platform == "win32" and mode == "onefile":
+                            dist.mkdir()
+                            (dist / (name + ".exe")).write_bytes(b"simulated compiler output")
+                        else:
+                            (dist / name).mkdir(parents=True)
+                            (dist / name / (name + (".exe" if platform == "win32" else ""))).write_bytes(b"simulated compiler output")
+                    if str(args[0]).endswith("ISCC.exe"):
+                        bundle = Path(next(arg.removeprefix("/DBundleDir=") for arg in args if arg.startswith("/DBundleDir=")))
+                        self.assertTrue((bundle / "Doc-Ver.exe").exists())
+                        (root / "output/Doc-Ver-Setup.exe").write_bytes(b"simulated installer")
+                    return MagicMock(returncode=0)
+                env = dict(DOCVER_VERSION="1.3.0", DOCVER_PACKAGING=mode, DOCVER_SERVER_URL="https://doc-ver.roosso.website",
+                           DOCVER_SOURCE_COMMIT="a" * 40, DOCVER_SOURCE_ROOT=str(root), DOCVER_OUTPUT_DIR=str(root / "output"))
+                with patch.dict(os.environ, env), patch.object(sys, "platform", platform), patch("subprocess.run", side_effect=run):
+                    runpy.run_path(str(driver), run_name="__main__")
+                expected = "Doc-Ver-Setup.exe" if platform == "win32" else "DocVer-linux-x64.zip"
+                self.assertTrue((root / "output" / expected).is_file())
+                if platform == "linux":
+                    with zipfile.ZipFile(root / "output" / expected) as archive:
+                        self.assertIn("DocVer-linux-x64/DocVer-linux-x64", archive.namelist())
+                self.assertTrue(any("PyInstaller" in call for call in calls))
+                self.assertFalse((root / "doc_ver/folio/version.py").exists())
+
     def test_source_export_uses_commit_allowlist_and_rejects_symlinks(self):
         import tarfile
         with tempfile.TemporaryDirectory() as folder:

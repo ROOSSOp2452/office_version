@@ -8,6 +8,8 @@ import tempfile
 root = Path(__file__).resolve().parents[1] / "doc_ver"
 with tempfile.TemporaryDirectory(prefix="docver-tests-") as temporary:
     env = dict(os.environ, DJANGO_SETTINGS_MODULE="doc_ver.settings", QT_QPA_PLATFORM="offscreen",
+               PYTHONDONTWRITEBYTECODE="1", DJANGO_SECRET_KEY="isolated-test-secret-not-for-production",
+               DOCVER_SQLITE_PATH=str(Path(temporary) / "empty.sqlite3"),
                DOCVER_INTERNAL_STORAGE=str(Path(temporary) / "server-history"),
                FOLIO_TEST_DATABASE=str(Path(temporary) / "web-tests.sqlite3"))
     for name in ("POSTGRES_HOST", "DOCVER_HOME", "FOLIO_HOME"):

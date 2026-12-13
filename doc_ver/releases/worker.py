@@ -15,8 +15,8 @@ from django.db import transaction, close_old_connections
 from django.db.models import Q
 from django.utils import timezone
 
-from .models import ApplicationRelease, BuildJob, ReleaseArtifact
-from .services import audit, digest, release_path, build_configuration
+from .models import ApplicationRelease, BuildJob, ReleaseArtifact, ReleaseOperation
+from .services import audit, digest, release_path, build_configuration, public_key_digest, signing_key_digest
 
 
 def export_source(commit, destination):
@@ -52,6 +52,14 @@ def remove_container(name):
     if result.returncode and "No such container" not in result.stderr:
         # Do not process another job while an unmanageable builder might still run.
         raise RuntimeError(f"Cannot remove {name}: {result.stderr.strip()}")
+
+
+def verify_image(job):
+    expected = docker("image", "inspect", "--format", "{{.Id}}", job.builder_image, capture_output=True, text=True).stdout.strip()
+    tagged = docker("image", "inspect", "--format", "{{.Id}}", "docver-builder:" + job.source_commit,
+                    capture_output=True, text=True).stdout.strip()
+    if expected != tagged:
+        raise ValidationError("Source commit tag does not match the job's immutable builder image.")
 
 
 def validate_executable(path, platform, installer=False):
@@ -128,6 +136,7 @@ def run_job(job):
         if shutil.disk_usage(stage).free < settings.BUILD_MIN_FREE_BYTES:
             raise ValidationError("Insufficient free disk space for a build.")
         build_configuration(job.builder_image, job.server_url)
+        verify_image(job)
         filename = "Doc-Ver-Setup.exe" if job.platform == "windows" else "DocVer-linux-x64.zip"
         image = job.builder_image
         with logfile.open("ab", buffering=0) as log:
@@ -135,19 +144,22 @@ def run_job(job):
             docker("image", "inspect", image, stdout=log, stderr=subprocess.STDOUT)
             source = stage / "source"
             export_source(job.source_commit, source)
+            update_key_sha256 = public_key_digest((source / "desktop/update-public-key.pem").read_bytes())
+            if settings.RELEASE_REQUIRE_SIGNATURE and update_key_sha256 != signing_key_digest():
+                raise ValidationError("Committed desktop public key does not match the host signer.")
             output_dir = stage / "output"
             output_dir.mkdir()
             cache = Path(settings.BUILD_CACHE_ROOT).resolve() / job.platform
             cache.mkdir(parents=True, exist_ok=True)
             args = ["docker", "run", "--pull=never", "--platform=linux/amd64", "--name", name, "--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges",
                     "--pids-limit=512", "--cpus=" + str(settings.BUILD_CPUS), "--memory=" + settings.BUILD_MEMORY,
-                    "--memory-swap=" + settings.BUILD_MEMORY,
+                    "--memory-swap=" + settings.BUILD_MEMORY_SWAP,
                     "--user", f"{os.getuid()}:{os.getgid()}",
                     "--mount", f"type=bind,src={output_dir},dst=/output",
                     "--mount", f"type=bind,src={source},dst=/source,readonly",
                     "--mount", f"type=bind,src={cache},dst=/cache",
                     "-e", "HOME=/tmp", "-e", "DOCVER_VERSION=" + job.release.version,
-                    "-e", "DOCVER_PLATFORM=" + job.platform,
+                    "-e", "BUILD_PLATFORM=" + job.platform,
                     "-e", "DOCVER_SOURCE_COMMIT=" + job.source_commit,
                     "-e", "DOCVER_SERVER_URL=" + job.server_url,
                     "-e", "DOCVER_PACKAGING=" + job.packaging, image]
@@ -200,6 +212,7 @@ def run_job(job):
             os.replace(temporary, destination)
             ReleaseArtifact.objects.update_or_create(release=release, platform=job.platform, defaults=dict(
                 filename=filename, relative_path=relative, file_size=destination.stat().st_size, sha256=digest(destination),
+                update_key_sha256=update_key_sha256,
                 packaging="onefile" if job.platform == "windows" else "onedir", validated_at=None,
                 validated_by=None, validation_notes=""))
             finish(job, "succeeded")
@@ -225,13 +238,42 @@ def run_job(job):
             shutil.rmtree(stage)
 
 
+@transaction.atomic
+def claim_operation():
+    operation = ReleaseOperation.objects.select_for_update().filter(status="queued").first()
+    if operation:
+        operation.status = "running"
+        operation.save(update_fields=["status"])
+    return operation
+
+
+def run_operation(operation):
+    from . import services
+    try:
+        if not settings.RELEASE_WRITE_ENABLED:
+            raise RuntimeError("Only the release writer may execute operations.")
+        if not operation.release_id or operation.action not in ("publish", "delete"):
+            raise ValidationError("Invalid release operation.")
+        action = services.publish if operation.action == "publish" else services.delete_release
+        action(operation.release, operation.requested_by)
+        status, error = "succeeded", ""
+    except Exception as exc:
+        status, error = "failed", str(exc)[:8000]
+        audit(operation.release, operation.requested_by, operation.action + "_failed", error)
+    ReleaseOperation.objects.filter(pk=operation.pk).update(status=status, error=error, completed_at=timezone.now())
+
+
 def work(once=False):
+    if not settings.RELEASE_WRITE_ENABLED:
+        raise RuntimeError("Set DOCVER_RELEASE_WRITER=1 only in the worker service.")
     # One worker per host, including SQLite deployments. PostgreSQL still uses row locks.
     import fcntl
     root = Path(settings.BUILD_WORK_ROOT)
     root.mkdir(parents=True, exist_ok=True)
     with (root / "worker.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        ReleaseOperation.objects.filter(status="running").update(status="failed",
+            error="Worker interrupted; inspect release state and explicitly retry.", completed_at=timezone.now())
         # Recover after worker/server crashes; never silently publish interrupted output.
         for job in BuildJob.objects.filter(Q(status="running") | Q(error__startswith="Container cleanup pending:")):
             remove_container(f"docver-build-{job.pk}")
@@ -242,10 +284,14 @@ def work(once=False):
                 shutil.rmtree(abandoned)
         while True:
             close_old_connections()
-            job = claim()
-            if job:
-                run_job(job)
-            elif not once:
-                time.sleep(3)
+            operation = claim_operation()
+            if operation:
+                run_operation(operation)
+            else:
+                job = claim()
+                if job:
+                    run_job(job)
+                elif not once:
+                    time.sleep(3)
             if once:
                 return

@@ -18,7 +18,10 @@ their upstream registries; runtime builds have networking disabled.
 Docker is exclusive to desktop builds. Django, Gunicorn, Nginx and the database
 remain independent host services. Each job records a full source commit and an
 immutable builder image; the base URL from `.env` is embedded during packaging.
-The sample URL is explicitly local until you configure the production HTTPS origin.
+The environment template uses `https://doc-ver.roosso.website`.
+Builder tags are `docver-builder:<full_source_commit>` and containers select `BUILD_PLATFORM=windows|linux`.
+
+For a fresh Ubuntu 24.04 host, follow [production deployment](docs/ubuntu-production.md).
 
 See [Ubuntu deployment and operations](docs/self-hosted-releases.md) for setup,
 signing, builds, acceptance testing, rollback, retention and troubleshooting.

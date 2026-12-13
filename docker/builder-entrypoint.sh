@@ -6,7 +6,7 @@ export HOME=/tmp
 export DOCVER_SOURCE_ROOT=/source
 export DOCVER_OUTPUT_DIR=/output
 export PYINSTALLER_CONFIG_DIR=/cache
-case "${DOCVER_PLATFORM:?Select windows or linux}" in
+case "${BUILD_PLATFORM:?Set BUILD_PLATFORM=windows or linux}" in
   linux)
     exec /opt/linux/bin/python /source/docker/build-desktop.py
     ;;

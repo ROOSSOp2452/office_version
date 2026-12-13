@@ -51,7 +51,7 @@ jobs publish the wizard. Publication still requires native acceptance.
 
 Set `DOCVER_SERVER_URL` in the build host `.env`; the job captures it and packaging
 embeds it in the executable. Users can override it in first-run setup or the desktop
-environment. The example explicitly uses loopback HTTP for development; configure
+environment. The example uses the production HTTPS origin; configure
 your HTTPS origin before production distribution.
 
 ## Supported granularity and limits
