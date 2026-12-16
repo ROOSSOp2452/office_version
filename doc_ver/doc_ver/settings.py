@@ -107,7 +107,10 @@ DATABASES = {
         "ENGINE": "django.db.backends.sqlite3",
         "NAME": Path(os.getenv("DOCVER_SQLITE_PATH", str(BASE_DIR / "db.sqlite3"))),
         "TEST": {"NAME": os.getenv("FOLIO_TEST_DATABASE")},
-        "OPTIONS": {"transaction_mode": "IMMEDIATE", "timeout": 30, "init_command": "PRAGMA secure_delete=ON"},
+        # Serialize writers before reads to avoid deferred read-to-write upgrades.
+        # WAL lets readers continue while the single writer holds its transaction.
+        "OPTIONS": {"transaction_mode": "IMMEDIATE", "timeout": 30,
+                    "init_command": "PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON"},
     }
 }
 
@@ -209,11 +212,6 @@ ORGANIZATION_MEMBER_LIMIT = int(os.getenv("FOLIO_ORG_MEMBER_LIMIT", "100"))
 ORGANIZATION_STORAGE_BYTES = int(os.getenv("FOLIO_ORG_STORAGE_BYTES", str(2 * 1024**3)))
 
 # Server deployment overrides; folio.settings remains a local SQLite desktop store.
-if os.getenv("POSTGRES_HOST"):
-    DATABASES = {"default": {"ENGINE": "django.db.backends.postgresql",
-        "HOST": os.environ["POSTGRES_HOST"], "PORT": os.getenv("POSTGRES_PORT", "5432"),
-        "NAME": os.getenv("POSTGRES_DB", "docver"), "USER": os.getenv("POSTGRES_USER", "docver"),
-        "PASSWORD": os.environ["POSTGRES_PASSWORD"], "CONN_MAX_AGE": 60}}
 MEDIA_ROOT = Path(os.getenv("DOCVER_MEDIA_ROOT", str(BASE_DIR / "media")))
 STATIC_ROOT = Path(os.getenv("DOCVER_STATIC_ROOT", str(STATIC_ROOT)))
 RELEASE_ROOT = Path(os.getenv("RELEASE_ROOT", "/opt/docver/data/releases"))

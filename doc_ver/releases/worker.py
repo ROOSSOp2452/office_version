@@ -266,7 +266,7 @@ def run_operation(operation):
 def work(once=False):
     if not settings.RELEASE_WRITE_ENABLED:
         raise RuntimeError("Set DOCVER_RELEASE_WRITER=1 only in the worker service.")
-    # One worker per host, including SQLite deployments. PostgreSQL still uses row locks.
+    # One worker per host; SQLite IMMEDIATE transactions serialize queue claims.
     import fcntl
     root = Path(settings.BUILD_WORK_ROOT)
     root.mkdir(parents=True, exist_ok=True)

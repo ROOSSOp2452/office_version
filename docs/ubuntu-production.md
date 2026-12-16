@@ -1,10 +1,12 @@
-# Fresh Ubuntu 24.04 deployment
+# Ubuntu 24.04 deployment with shared SQLite
 
 Target: **https://doc-ver.roosso.website**, Ubuntu 24.04 **amd64**. Django,
-Gunicorn, Nginx and PostgreSQL run on the host. Docker is used only for desktop
-toolchain preparation and sequential packaging. No old Doc-Ver database, files,
-containers or images are required. Do not treat this procedure as executed
-production acceptance: see `production-fix-validation.md` for evidence.
+Gunicorn and Nginx run on the host, sharing SQLite at
+`/opt/docver/data/database/db.sqlite3` with the build worker. Docker is used only
+for desktop toolchain preparation and sequential packaging. Setup adopts the
+existing, migrated SQLite database without replacing it; fresh installs create
+it only when absent. Do not treat this procedure as executed
+production acceptance: see `sqlite-deployment-validation.md` for evidence.
 
 ## Capacity and prerequisites
 
@@ -19,7 +21,7 @@ journal, and increase capacity if an OOM occurs. Do not automatically delete old
 images or releases. Forty GB can fill quickly with Qt images and release history.
 
 Point the domain's A/AAAA records at this host and allow inbound TCP 80/443 using
-the host's existing firewall policy. Do not expose PostgreSQL, Docker or port 8013.
+the host's existing firewall policy. Do not expose Docker or port 8013.
 Do not change the host's swap/firewall/shared Nginx configuration automatically.
 Replace `REPOSITORY_URL` with your actual GitHub repository URL.
 
@@ -43,13 +45,17 @@ curl --fail --head https://doc-ver.roosso.website/
 ```
 
 The setup script installs Docker Engine from Docker's Ubuntu repository if Docker
-is absent, installs Python/backend dependencies and PostgreSQL, creates dedicated
-accounts/directories, generates credentials and an Ed25519 signing key, applies
+is absent, installs Python/backend dependencies, creates dedicated
+accounts/directories, generates a Django secret and an Ed25519 signing key, applies
 committed migrations, collects static files and installs both systemd services.
-It does not remove conflicting Docker packages or replace existing database
-credentials. It refuses to adopt an existing `docver` database without its matching
-environment files. Repeat runs retain environments and keys. An interrupted first
-database setup resumes using the original generated credentials.
+It does not remove conflicting Docker packages or replace the SQLite file.
+Repeat runs preserve environment secrets and signing keys, remove obsolete
+`POSTGRES_*` assignments, and set `DOCVER_SQLITE_PATH` in both environments.
+Only existing Doc-Ver services are stopped before provisioning and migrations;
+failures leave them stopped for inspection. Do this when no build is running.
+An existing environment with a missing signer fails closed: restore the original
+key backup rather than generating a new signing identity. A partial environment
+pair also requires restoration before continuing.
 
 Nginx changes are limited to `/etc/nginx/sites-available/docver.conf`, its own
 `sites-enabled` link and `/etc/nginx/docver-releases.conf`. The installer refuses
@@ -68,14 +74,14 @@ existing Django download authorization and internal `/_releases/` alias.
 ## Environment and ownership
 
 Setup creates `/opt/docver/config/web.env` (root:docver-web, 0640) and
-`worker.env` (root:docver-build, 0640). They contain matching generated Django/DB
-credentials, production origin and storage paths. Do not commit or print them.
+`worker.env` (root:docver-build, 0640). They contain a matching Django secret,
+production origin and storage paths. Do not commit or print them.
 Use `.env.example` as the variable inventory, not as a replacement for these files.
 
 | Configuration | Value / requirement |
 | --- | --- |
-| `DJANGO_SECRET_KEY`, `POSTGRES_PASSWORD` | Generated independently, retained on reruns |
-| `POSTGRES_HOST/PORT/DB/USER` | `127.0.0.1`, `5432`, `docver`, `docver` |
+| `DJANGO_SECRET_KEY` | Generated once, retained on reruns |
+| `DOCVER_SQLITE_PATH` | `/opt/docver/data/database/db.sqlite3` in both environments |
 | `DJANGO_DEBUG` | `0` |
 | `DJANGO_ALLOWED_HOSTS` | `doc-ver.roosso.website` |
 | `CSRF_TRUSTED_ORIGINS`, `DOCVER_SERVER_URL` | `https://doc-ver.roosso.website` |
@@ -92,7 +98,13 @@ Use `.env.example` as the variable inventory, not as a replacement for these fil
 
 The worker owns release and log roots, mode 2750. The web account reads releases
 and logs; Nginx reads releases only. Neither has directory write permission.
-The web account writes only media, internal history and private graph storage.
+Both service accounts belong to `docver-db`. The database directory is
+root:docver-db, mode **2770** (setgid); the database and existing WAL/SHM/journal
+files are root:docver-db, mode **0660**. New sidecars inherit the directory group.
+Both units allow this directory in `ReadWritePaths` and use **UMask=0007**;
+operator management/release wrappers use the same mask. Never run ad hoc SQLite
+tools with a restrictive mask that prevents the other service from writing.
+The web account also writes media, internal history and private graph storage.
 Source, venvs, environment files and service definitions are operator-owned.
 The worker alone joins the Docker group, which is administrator-equivalent.
 No Docker socket or signing key is mounted in a build container. The Gunicorn
@@ -278,7 +290,7 @@ curl --fail "$ORIGIN/api/releases/latest/?platform=windows&architecture=x64"
 Cancellation/retry/rollback retain the existing scripts. Set
 `DOCVER_ENV_FILE=/opt/docver/config/web.env` when invoking them through sudo.
 `cleanup-releases.sh` previews; `--apply` queues worker-owned deletions. Monitor
-release operations for failures. Back up PostgreSQL, releases, private graph/media
+release operations for failures. Back up SQLite, releases, private graph/media
 storage, environments and signer independently. Preserve image IDs referenced by
 queued jobs; do not use blanket Docker pruning on this host.
 
@@ -293,8 +305,72 @@ does not commit or push your branch. On the Ubuntu deployment, run
 For existing deployments, back up first; retain both folio 0006 branches and the
 0007 merge. Review `migrate --plan`, apply committed migrations, restart the worker
 and web service, and reconcile existing artifact ownership explicitly. Do not
-regenerate migrations, fake schema state, replace credentials, or run the fresh
-bootstrap over an unrelated deployment. The new release 0003 migration is additive.
+regenerate migrations, fake schema state, replace secrets, or run the bootstrap
+over an unrelated deployment. No migration history is changed by the SQLite switch.
+
+## Deploy to the existing SQLite host
+
+Place the reviewed source changes at `/opt/docver/source` first, retaining its
+root ownership. No commit or push is performed by these commands. Wait for active
+builds/publications to finish before stopping the two Doc-Ver services. The
+existing portfolio website and unrelated Nginx configurations are untouched.
+
+```sh
+cd /opt/docver/source
+sudo systemctl stop docver-gunicorn docver-build-worker
+sudo test -f /opt/docver/data/database/db.sqlite3
+sudo install -d -o root -g root -m 0700 /opt/docver/backups
+# SQLite backup API includes committed WAL contents; never copy only a live DB.
+sudo python3 - <<'PY'
+import datetime, os, sqlite3
+from pathlib import Path
+os.umask(0o077)
+target = Path('/opt/docver/backups') / (datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ') + '.sqlite3')
+source = sqlite3.connect('file:/opt/docver/data/database/db.sqlite3?mode=ro', uri=True)
+backup = sqlite3.connect(target)
+try:
+    source.backup(backup)
+    assert backup.execute('PRAGMA integrity_check').fetchall() == [('ok',)]
+finally:
+    backup.close()
+    source.close()
+print(target)
+PY
+# Preserve secrets/signers separately in a root-only, uniquely named backup.
+sudo sh -c 'umask 077; tar -czf "/opt/docver/backups/config-$(date -u +%Y%m%dT%H%M%S%N).tgz" -C /opt/docver config secrets'
+sudo sh scripts/setup-ubuntu.sh
+sudo sh scripts/host-manage.sh migrate --check
+sudo sh scripts/host-manage.sh check --deploy
+sudo systemd-analyze verify /etc/systemd/system/docver-gunicorn.service /etc/systemd/system/docver-build-worker.service
+sudo systemctl is-active docver-gunicorn docver-build-worker
+sudo -u docver-web id
+sudo -u docver-build id
+sudo stat -c '%U:%G %a %n' /opt/docver/data/database /opt/docver/data/database/db.sqlite3
+sudo /opt/docver/worker-venv/bin/python scripts/test-sqlite-deployment.py
+curl --fail --head https://doc-ver.roosso.website/
+sudo journalctl -u docver-gunicorn -u docver-build-worker -n 100 --no-pager
+```
+
+The integration test uses temporary databases, applies all committed migrations,
+and exercises both real service identities, including concurrent writes and
+WAL/SHM/rollback journal creation. It never writes production application data.
+On test hosts only, missing test accounts/group are created and cleaned up.
+For the complete backend/desktop suites, run `python scripts/test-all.py` in the
+development environment with desktop dependencies installed.
+
+SQLite uses WAL, a **30-second busy timeout** on every Django connection and
+**IMMEDIATE** transactions. Writers serialize before reading mutable state;
+readers can continue during a write. The worker's host lock still guarantees one
+sequential build processor. Builds run outside database transactions. Keep write
+transactions short: a writer held beyond the timeout can still produce a lock
+error. Store this database on local disk, shared by these host services, never
+inside the builder or on a network filesystem. Do not delete WAL/SHM files to
+resolve locks. Investigate long transactions and service logs instead.
+
+The database group grants both services full database access, not per-table
+authorization. Docker, release storage writes and signing remain confined to the
+worker. Existing PostgreSQL packages/services are neither needed nor removed or
+stopped automatically, since another website may use them.
 
 Installation references: [Docker Engine on Ubuntu](https://docs.docker.com/engine/install/ubuntu/)
 and [Certbot webroot and renewal](https://eff-certbot.readthedocs.io/en/stable/using.html).

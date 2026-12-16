@@ -1,13 +1,72 @@
 """Root-only, idempotent Doc-Ver environment/database/key provisioning.
 
-Never prints credentials, overwrites environment files, or rotates existing keys.
+Updates only database settings in existing environments; never rotates secrets.
 """
 import os
 from pathlib import Path
 import grp
 import secrets
 import shlex
-import subprocess
+import re
+import sqlite3
+import tempfile
+
+
+DATABASE = Path("/opt/docver/data/database/db.sqlite3")
+
+
+def sqlite_environment(path):
+    """Preserve unrelated lines verbatim, including quoting and operator secrets."""
+    original = path.read_text()
+    lines = [line for line in original.splitlines(keepends=True)
+             if not re.match(r"^\s*(?:export\s+)?(?:POSTGRES_\w+|DOCVER_SQLITE_PATH)\s*=", line)]
+    text = "".join(lines).rstrip("\n") + f"\nDOCVER_SQLITE_PATH={DATABASE}\n"
+    if original == text:
+        return
+    metadata = path.stat()
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        stream.write(text)
+        stream.flush()
+        os.fsync(stream.fileno())
+    try:
+        os.chown(temporary, metadata.st_uid, metadata.st_gid)
+        os.chmod(temporary, metadata.st_mode & 0o777)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def provision_database(path=None):
+    """Run with consumers stopped. Never truncate/copy/unlink a database or WAL."""
+    path = DATABASE if path is None else path
+    group = grp.getgrnam("docver-db").gr_gid
+    if path.parent.is_symlink() or path.is_symlink():
+        raise SystemExit("Refusing a symlinked database directory/file")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.chown(path.parent, 0, group)
+    path.parent.chmod(0o2770)
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o660)
+    except FileExistsError:
+        pass
+    else:
+        os.close(fd)
+    for item in [path, *(Path(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal"))]:
+        if item.is_symlink():
+            raise SystemExit("Refusing a symlinked SQLite sidecar")
+        if item.exists():
+            os.chown(item, 0, group)
+            item.chmod(0o660)
+    # URI rw prevents accidental replacement if the file disappears.
+    connection = sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True, timeout=30)
+    try:
+        if connection.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+            raise SystemExit("SQLite integrity check failed; restore/inspect explicitly")
+        if connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
+            raise SystemExit("Could not enable SQLite WAL mode")
+    finally:
+        connection.close()
 
 
 def exclusive(path, data, group, mode=0o640):
@@ -24,23 +83,18 @@ def exclusive(path, data, group, mode=0o640):
 def main():
     if os.geteuid() != 0:
         raise SystemExit("Run through setup-ubuntu.sh as root")
+    os.umask(0o007)
     config = Path("/opt/docver/config")
     web = config / "web.env"
     worker = config / "worker.env"
     if web.exists() != worker.exists():
         raise SystemExit("Only one environment exists; restore the matching environment before continuing")
+    existing_environment = worker.exists()
     if not web.exists():
-        # Refuse to adopt a database/role without its original credentials.
-        query = "SELECT 1 FROM pg_database WHERE datname='docver' UNION ALL SELECT 1 FROM pg_roles WHERE rolname='docver';"
-        existing = subprocess.check_output(["runuser", "-u", "postgres", "--", "psql", "-At", "-c", query], text=True)
-        if existing.strip():
-            raise SystemExit("Existing docver database/role detected without environment. Restore credentials; refusing replacement.")
-        password = secrets.token_hex(32)
         shared = dict(DJANGO_SECRET_KEY=secrets.token_urlsafe(64), DJANGO_DEBUG="0",
             DJANGO_ALLOWED_HOSTS="doc-ver.roosso.website", CSRF_TRUSTED_ORIGINS="https://doc-ver.roosso.website",
             FOLIO_HTTPS="1", DOCVER_TRUST_PROXY="1", SECURE_HSTS_SECONDS="3600",
-            POSTGRES_HOST="127.0.0.1", POSTGRES_PORT="5432", POSTGRES_DB="docver",
-            POSTGRES_USER="docver", POSTGRES_PASSWORD=password,
+            DOCVER_SQLITE_PATH=str(DATABASE),
             DOCVER_INTERNAL_STORAGE="/opt/docver/data/internal-history", DOCVER_MEDIA_ROOT="/opt/docver/data/media",
             DOCVER_STATIC_ROOT="/opt/docver/data/static", FOLIO_GRAPH_STORAGE_DIR="/opt/docver/data/graphs",
             RELEASE_ROOT="/opt/docver/data/releases", BUILD_LOG_ROOT="/opt/docver/data/logs",
@@ -52,25 +106,14 @@ def main():
         encode = lambda values: "".join(f"{key}={shlex.quote(value)}\n" for key, value in values.items())
         exclusive(web, encode(shared), "docver-web")
         exclusive(worker, encode({**shared, "RELEASE_SIGNING_KEY": "/opt/docver/secrets/release-signing.pem"}), "docver-build")
-    # Resume after interrupted provisioning without rotating credentials.
-    def psql(query):
-        return subprocess.check_output(["runuser", "-u", "postgres", "--", "psql", "-At", "-v", "ON_ERROR_STOP=1"],
-                                       input=query, text=True).strip()
-    values = dict(line.split("=", 1) for line in shlex.split(web.read_text(), comments=True))
-    if values.get("POSTGRES_DB") != "docver" or values.get("POSTGRES_USER") != "docver":
-        raise SystemExit("Custom database environment: provision it separately; this helper manages only docver")
-    if not psql("SELECT 1 FROM pg_roles WHERE rolname='docver';"):
-        password_sql = values["POSTGRES_PASSWORD"].replace("'", "''")
-        psql(f"CREATE ROLE docver LOGIN PASSWORD '{password_sql}';")
-    if not psql("SELECT 1 FROM pg_database WHERE datname='docver';"):
-        psql("CREATE DATABASE docver OWNER docver;")
-    private = Path("/opt/docver/secrets/release-signing.pem")
+    values = dict(line.split("=", 1) for line in shlex.split(worker.read_text(), comments=True))
+    private = Path(values.get("RELEASE_SIGNING_KEY") or "/opt/docver/secrets/release-signing.pem")
     public_path = config / "update-public-key.pem"
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from cryptography.hazmat.primitives.serialization import Encoding, PrivateFormat, PublicFormat, NoEncryption, load_pem_private_key
     if not private.exists():
-        if public_path.exists():
-            raise SystemExit("Public key already provisioned but signer missing; restore its private-key backup, do not rotate silently")
+        if public_path.exists() or existing_environment:
+            raise SystemExit("Existing deployment signer missing; restore its private-key backup, do not rotate silently")
         key = Ed25519PrivateKey.generate()
         exclusive(private, key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()).decode(), "docver-build")
     key = load_pem_private_key(private.read_bytes(), password=None)
@@ -80,6 +123,9 @@ def main():
     if public_path.exists() and public_path.read_text() != public:
         raise SystemExit("Public/private key mismatch; refusing key rotation")
     exclusive(public_path, public, "root", 0o644)
+    provision_database()
+    for path in (web, worker):
+        sqlite_environment(path)
     print("Host environments and signing key provisioned. Commit config/update-public-key.pem as desktop/update-public-key.pem before preparing builds.")
 
 

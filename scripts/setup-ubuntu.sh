@@ -10,7 +10,7 @@ test "$(stat -c %U .)" = root || { echo 'Use a trusted root-owned checkout at /o
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y ca-certificates curl git python3 python3-venv python3-dev build-essential \
-    postgresql libpq-dev nginx certbot openssl unzip file
+    nginx certbot openssl unzip file
 if ! command -v docker >/dev/null 2>&1; then
     # Refuse conflicting packages instead of removing anything from a shared host.
     if dpkg-query -W -f='${Status}\n' docker.io podman-docker containerd runc 2>/dev/null | grep -q 'install ok installed'; then
@@ -34,16 +34,16 @@ EOF
     apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin
 fi
 docker --version | grep -q '^Docker version' || { echo 'Docker Engine required, not a compatibility shim' >&2; exit 1; }
-systemctl enable --now docker postgresql nginx
+systemctl enable --now docker nginx
 docker info >/dev/null
-for group in docver-releases docver-logs; do
+for group in docver-releases docver-logs docver-db; do
     getent group "$group" >/dev/null || groupadd --system "$group"
 done
 for account in docver-web docver-build; do
     id "$account" >/dev/null 2>&1 || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$account"
 done
-usermod -aG docker,docver-releases,docver-logs docver-build
-usermod -aG docver-releases,docver-logs docver-web
+usermod -aG docker,docver-releases,docver-logs,docver-db docver-build
+usermod -aG docver-releases,docver-logs,docver-db docver-web
 usermod -aG docver-releases www-data
 if id -nG docver-web | tr ' ' '\n' | grep -qx docker; then
     echo 'Remove docver-web from the docker group before continuing.' >&2
@@ -60,6 +60,13 @@ install -d -o root -g root -m 0755 /opt/docver/data/static
 python3 -m venv /opt/docver/worker-venv
 /opt/docver/worker-venv/bin/pip install -r docker/requirements.backend.txt
 /opt/docver/worker-venv/bin/pip check
+# Stop only existing Doc-Ver consumers before changing DB permissions/migrating.
+# On failure leave them stopped so an operator can inspect and resume safely.
+for unit in docver-gunicorn docver-build-worker; do
+    if systemctl cat "$unit.service" >/dev/null 2>&1; then
+        systemctl stop "$unit.service"
+    fi
+done
 /opt/docver/worker-venv/bin/python scripts/provision-host.py
 sh scripts/host-manage.sh migrate --plan
 sh scripts/host-manage.sh migrate --noinput

@@ -4,7 +4,9 @@ For a completely fresh Ubuntu 24.04 server, use [the production setup guide](ubu
 The upgrade notes below apply to an existing deployment. Publication/deletion now run as queued worker operations.
 
 
-Django, Gunicorn, Nginx and the database remain existing host services. Nothing in
+Django, Gunicorn and Nginx remain host services; web and worker share host SQLite.
+Use the SQLite rollout commands in [the production guide](ubuntu-production.md#deploy-to-the-existing-sqlite-host).
+Nothing in
 this deployment starts or migrates them into containers. Docker is used only to
 prepare a desktop build environment and run desktop packaging jobs. Do not run
 old Compose commands or remove existing Docker volumes as part of this upgrade.
@@ -77,7 +79,8 @@ socket into any build. A rootless daemon is possible, but requires separately
 validated UID mapping/cgroup resource controls; the supplied unit uses the host
 Docker service. See [Docker rootless documentation](https://docs.docker.com/engine/security/rootless/).
 
-Example host setup (adapt existing account names and permissions):
+The production setup script provisions these accounts and permissions idempotently.
+For reference, the storage layout includes:
 
 ```sh
 sudo groupadd --system docver-releases
@@ -85,26 +88,31 @@ sudo useradd --system --create-home --user-group --groups docver-releases docver
 sudo usermod -aG docker docver-build
 sudo install -d -o docver-build -g docver-releases -m 0750 /opt/docver/data/work /opt/docver/data/cache
 sudo groupadd --system docver-logs
+sudo groupadd --system docver-db
 sudo install -d -o docver-build -g docver-releases -m 2750 /opt/docver/data/releases
 sudo install -d -o docver-build -g docver-logs -m 2750 /opt/docver/data/logs
 sudo install -d -o root -g root -m 0755 /opt/docver/config
 sudo usermod -aG docver-releases,docver-logs YOUR_EXISTING_WEB_USER
+sudo usermod -aG docver-db docver-build
+sudo usermod -aG docver-db YOUR_EXISTING_WEB_USER
+sudo install -d -o root -g docver-db -m 2770 /opt/docver/data/database
 sudo usermod -aG docver-releases www-data
 python3 -m venv /opt/docver/worker-venv
 /opt/docver/worker-venv/bin/pip install -r /opt/docver/source/docker/requirements.backend.txt
 ```
 
-Use the existing host database credentials for the worker. PostgreSQL is suitable
-for separately owned host services. If using SQLite, explicitly provision shared
-database directory access in the unit's `ReadWritePaths` and permissions; do not
-point it at a new empty database. The worker needs read-only access to the trusted
+Both environments must set `DOCVER_SQLITE_PATH=/opt/docver/data/database/db.sqlite3`.
+The production setup preserves the existing database, sets 0660 permissions,
+enables WAL and grants `docver-db` shared directory access in both units.
+Use the supplied units and provisioning script for the complete configuration.
+The worker needs read-only access to the trusted
 Git repository including `.git`; use a root-owned checkout readable by the worker.
 The worker unit supplies a process-local Git safe.directory setting for the
 root-owned trusted checkout; no shared Git configuration is changed.
 The worker cannot fetch commits: operators must deploy them first.
 
 Merge release variables from `.env.example` into the existing host environment;
-never replace existing DB credentials with the examples. Store the worker's copy
+never replace existing secrets with the examples. Store the worker's copy
 at `/opt/docver/config/worker.env` (root:docver-build, mode 0640, separate from
 the docver-releases group used by download readers). The web
 service needs its existing database settings plus release settings, but no Docker

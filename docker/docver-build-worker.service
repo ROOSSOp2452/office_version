@@ -6,7 +6,7 @@ Requires=docker.service
 [Service]
 User=docver-build
 Group=docver-build
-SupplementaryGroups=docker docver-releases
+SupplementaryGroups=docker docver-releases docver-db
 WorkingDirectory=/opt/docver/source/doc_ver
 EnvironmentFile=/opt/docver/config/worker.env
 Environment=DOCVER_RELEASE_WRITER=1
@@ -16,12 +16,12 @@ Restart=on-failure
 RestartSec=10
 KillMode=control-group
 TimeoutStopSec=45
-UMask=0022
+UMask=0007
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/opt/docver/data/releases /opt/docver/data/logs /opt/docver/data/work /opt/docver/data/cache
+ReadWritePaths=/opt/docver/data/releases /opt/docver/data/logs /opt/docver/data/work /opt/docver/data/cache /opt/docver/data/database
 
 [Install]
 WantedBy=multi-user.target

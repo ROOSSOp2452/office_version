@@ -15,8 +15,9 @@ Ed25519-verified desktop updates. No external build, release or storage service 
 used. Initial image preparation downloads base images, Python and packages from
 their upstream registries; runtime builds have networking disabled.
 
-Docker is exclusive to desktop builds. Django, Gunicorn, Nginx and the database
-remain independent host services. Each job records a full source commit and an
+Docker is exclusive to desktop builds. Django, Gunicorn and Nginx run on the host;
+web and worker share SQLite at `/opt/docver/data/database/db.sqlite3` using WAL.
+Each job records a full source commit and an
 immutable builder image; the base URL from `.env` is embedded during packaging.
 The environment template uses `https://doc-ver.roosso.website`.
 Builder tags are `docver-builder:<full_source_commit>` and containers select `BUILD_PLATFORM=windows|linux`.

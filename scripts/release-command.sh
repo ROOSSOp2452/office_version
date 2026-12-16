@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+umask 0007
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 if [ -f "${DOCVER_ENV_FILE:-.env}" ]; then
     set -a
