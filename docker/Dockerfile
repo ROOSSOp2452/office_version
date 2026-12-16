@@ -8,9 +8,14 @@ ARG INNO_VERSION=6.7.4
 ARG INNO_SHA256
 ENV DEBIAN_FRONTEND=noninteractive PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     WINEDEBUG=-all WINEARCH=win64 WINEPREFIX=/opt/wine
+# Bootstrap CA certificates before accessing HTTPS snapshots.
+RUN apt-get update -o APT::Update::Error-Mode=any && \
+    apt-get install -y --no-install-recommends ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+
 RUN test -n "$APT_SNAPSHOT" && \
     sed -i "s|http://archive.ubuntu.com/ubuntu/|http://snapshot.ubuntu.com/ubuntu/${APT_SNAPSHOT}/|g; s|http://security.ubuntu.com/ubuntu/|http://snapshot.ubuntu.com/ubuntu/${APT_SNAPSHOT}/|g" /etc/apt/sources.list.d/ubuntu.sources && \
-    dpkg --add-architecture i386 && apt-get update && apt-get install -y --no-install-recommends \
+    dpkg --add-architecture i386 && apt-get update -o APT::Update::Error-Mode=any && apt-get install -y --no-install-recommends \
     python3 python3-venv python3-dev binutils gcc wine wine64 wine32:i386 xvfb xauth curl ca-certificates \
     libgl1 libegl1 libopengl0 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 \
     libxcb-shape0 libxcb-xinerama0 libxcb-randr0 libxcb-render-util0 libdbus-1-3 libnss3 libasound2t64 \
