@@ -57,6 +57,35 @@ COPY build-icu.sh icu-forwarder.py /opt/toolchain/
 RUN sh /opt/toolchain/build-icu.sh
 
 FROM runtime AS final
+
+# Linux Qt and QtWebEngine runtime dependencies.
+RUN apt-get update -o APT::Update::Error-Mode=any && \
+    apt-get install -y --no-install-recommends \
+    libxcomposite1 \
+    libxdamage1 \
+    libxrandr2 \
+    libxfixes3 \
+    libxtst6 \
+    libxi6 \
+    libxrender1 \
+    libxss1 \
+    libxkbfile1 \
+    libxcb-xfixes0 \
+    libxcb-shm0 \
+    libxcb-glx0 \
+    libxcb-dri3-0 \
+    libgbm1 \
+    libdrm2 \
+    libnspr4 \
+    libfontconfig1 \
+    libfreetype6 \
+    libglib2.0-0t64 \
+    libpulse0 \
+    libatk1.0-0t64 \
+    libatk-bridge2.0-0t64 \
+    libcups2t64 \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=icu-build /opt/icu-runtime/ /opt/wine/drive_c/windows/system32/
 COPY bundle-policy.py validate-toolchain.py smoke.spec /opt/toolchain/
 RUN chmod -R a+rX /opt/wine
