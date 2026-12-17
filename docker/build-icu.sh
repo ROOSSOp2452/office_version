@@ -1,6 +1,21 @@
 #!/bin/sh
 set -eu
-test "$(x86_64-w64-mingw32-gcc -dumpfullversion)" = 13.2.0
+GCC_VERSION="$(x86_64-w64-mingw32-gcc -dumpfullversion)"
+GCC_PACKAGE="$(dpkg-query -W -f='${Version}' gcc-mingw-w64-x86-64-win32)"
+GXX_PACKAGE="$(dpkg-query -W -f='${Version}' g++-mingw-w64-x86-64-win32)"
+
+echo "MinGW compiler version: $GCC_VERSION"
+echo "MinGW GCC package: $GCC_PACKAGE"
+echo "MinGW G++ package: $GXX_PACKAGE"
+
+if [ "$GCC_VERSION" != "13-win32" ] ||
+   [ "$GCC_PACKAGE" != "13.2.0-6ubuntu1+26.1" ] ||
+   [ "$GXX_PACKAGE" != "13.2.0-6ubuntu1+26.1" ]; then
+    echo "ERROR: Unexpected MinGW toolchain version" >&2
+    exit 1
+fi
+
+echo "MinGW toolchain validation passed"
 mkdir -p /tmp/icu-source /tmp/icu-native /tmp/icu-windows /opt/icu-runtime
 curl --fail --location --retry 3 https://github.com/unicode-org/icu/releases/download/release-74-2/icu4c-74_2-src.tgz -o /tmp/icu.tgz
 echo '68db082212a96d6f53e35d60f47d38b962e9f9d207a74cfac78029ae8ff5e08c  /tmp/icu.tgz' | sha256sum -c -
