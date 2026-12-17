@@ -61,6 +61,7 @@ FROM runtime AS final
 # Linux Qt and QtWebEngine runtime dependencies.
 RUN apt-get update -o APT::Update::Error-Mode=any && \
     apt-get install -y --no-install-recommends \
+    libpython3.12 \
     libxcomposite1 \
     libxdamage1 \
     libxrandr2 \
