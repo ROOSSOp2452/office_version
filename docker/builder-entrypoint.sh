@@ -17,7 +17,14 @@ case "${BUILD_PLATFORM:?Set BUILD_PLATFORM=windows or linux}" in
     mkdir -m 700 -p "$XDG_RUNTIME_DIR"
     cp -R /opt/wine "$WINEPREFIX"
     chmod -R u+rwX "$WINEPREFIX"
+    echo "[DocVer] Initializing Wine"
     timeout -k 30s 180s xvfb-run -a wineboot --update
+
+    echo "[DocVer] Restarting Wine server"
+    timeout -k 15s 60s wineserver -k
+    timeout -k 15s 60s wineserver -w
+
+    echo "[DocVer] Starting Windows application build"
     export DOCVER_SOURCE_ROOT=Z:/source DOCVER_OUTPUT_DIR=Z:/output DOCVER_CACHE_DIR=Z:/cache
     exec xvfb-run -a wine 'C:\Python\python.exe' 'Z:\source\docker\build-desktop.py'
     ;;
