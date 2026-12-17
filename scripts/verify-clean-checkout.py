@@ -58,6 +58,7 @@ for path in ('folio/office_view.py', 'folio/powerpoint.py', 'folio/comparison.py
     assert (destination / 'doc_ver' / path).is_file(), path
 assert not (destination / 'doc_ver/doc_ver/settings.py').exists()
 assert not (destination / '.env').exists()
+assert (destination / 'docker/bundle-policy.py').is_file()
 print('Real committed-source worker export passed')
 """
         subprocess.run([sys.executable, "-c", code, commit, str(base / "worker-source")],

@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -71,6 +72,11 @@ with tempfile.TemporaryDirectory(prefix="docver-build-") as temporary:
         archive = shutil.make_archive(str(work / name), "zip", work / "dist", name)
         shutil.copyfile(archive, output / (name + ".zip"))
     if sys.platform == "win32":
+        policy = runpy.run_path(str(base / "docker/bundle-policy.py"))
+        payload = work / "dist" / ("Doc-Ver" if mode == "onedir" else "Doc-Ver.exe")
+        names = policy["verify_payload"](payload)
+        if not any(name.replace("\\", "/").rsplit("/", 1)[-1].lower() == "qwindows.dll" for name in names):
+            raise SystemExit("Windows payload is missing qwindows.dll")
         compiler = os.environ.get("DOCVER_ISCC", "C:/InnoSetup/ISCC.exe")
         bundle = work / "dist" / "Doc-Ver" if mode == "onedir" else work / "installer-payload"
         if mode == "onefile":

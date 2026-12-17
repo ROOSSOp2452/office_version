@@ -385,6 +385,7 @@ class BuildInputSafetyTests(SimpleTestCase):
 
     def test_packaging_driver_platforms_and_payload_modes(self):
         """Exercise real orchestration/archive logic; external compilers are simulated."""
+        from PyInstaller.archive.writers import CArchiveWriter
         import os
         import runpy
         import sys
@@ -395,11 +396,12 @@ class BuildInputSafetyTests(SimpleTestCase):
         for platform, mode in (("win32", "onefile"), ("win32", "onedir"), ("linux", "onefile"), ("linux", "onedir")):
             with self.subTest(platform=platform, mode=mode), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
-                for directory in ("doc_ver/folio/migrations", "doc_ver/packaging_hooks", "desktop", "output"):
+                for directory in ("doc_ver/folio/migrations", "doc_ver/packaging_hooks", "desktop", "docker", "output"):
                     (root / directory).mkdir(parents=True)
                 for file in ("doc_ver/launch.py", "doc_ver/folio/__init__.py", "doc_ver/packaging_hooks/hook-django.py", "desktop/build.spec", "desktop/docver.ico"):
                     (root / file).write_text("")
                 (root / "desktop/update-public-key.pem").write_bytes(public)
+                (root / "docker/bundle-policy.py").write_bytes((driver.parent / "bundle-policy.py").read_bytes())
                 calls = []
                 def run(args, **kwargs):
                     calls.append(args)
@@ -408,10 +410,13 @@ class BuildInputSafetyTests(SimpleTestCase):
                         name = "Doc-Ver" if platform == "win32" else "DocVer-linux-x64"
                         if platform == "win32" and mode == "onefile":
                             dist.mkdir()
-                            (dist / (name + ".exe")).write_bytes(b"simulated compiler output")
+                            CArchiveWriter(str(dist / (name + ".exe")),
+                                           [("qwindows.dll", str(root / "desktop/docver.ico"), True, "b")], "python313.dll")
                         else:
                             (dist / name).mkdir(parents=True)
                             (dist / name / (name + (".exe" if platform == "win32" else ""))).write_bytes(b"simulated compiler output")
+                            if platform == "win32":
+                                (dist / name / "qwindows.dll").write_bytes(b"simulated Qt plugin")
                     if str(args[0]).endswith("ISCC.exe"):
                         bundle = Path(next(arg.removeprefix("/DBundleDir=") for arg in args if arg.startswith("/DBundleDir=")))
                         self.assertTrue((bundle / "Doc-Ver.exe").exists())

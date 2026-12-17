@@ -15,6 +15,7 @@ with tempfile.TemporaryDirectory(prefix="docver-tests-") as temporary:
     for name in ("POSTGRES_HOST", "DOCVER_HOME", "FOLIO_HOME"):
         env.pop(name, None)
     commands = [
+        [str(root.parent / "scripts/test-builder.py")],
         ["manage.py", "check"],
         ["manage.py", "makemigrations", "--check", "--dry-run"],
         ["manage.py", "test", "--noinput"],

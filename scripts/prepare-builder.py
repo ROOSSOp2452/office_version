@@ -8,9 +8,19 @@ import subprocess
 import tempfile
 import sys
 
+CONTEXT_FILES = ("Dockerfile", ".dockerignore", "builder-entrypoint.sh", "requirements.desktop.txt",
+                 "build-icu.sh", "icu-forwarder.py", "bundle-policy.py", "validate-toolchain.py", "smoke.spec")
+
 
 def output(*args):
     return subprocess.check_output(args, text=True).strip()
+
+
+def toolchain_fingerprint(inputs, files):
+    fingerprint = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode())
+    for name, data in sorted(files.items()):
+        fingerprint.update(name.encode() + b"\0" + data + b"\0")
+    return fingerprint.hexdigest()
 
 
 def main():
@@ -33,17 +43,17 @@ def main():
     for name in ("PYTHON_WINDOWS_VERSION", "INNO_VERSION"):
         if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", inputs[name]):
             raise SystemExit("Invalid " + name)
+    if inputs["PYTHON_WINDOWS_VERSION"] != "3.13.5" or inputs["INNO_VERSION"] != "6.7.4":
+        raise SystemExit("This reviewed toolchain requires Python 3.13.5 and Inno Setup 6.7.4")
     files = {name: subprocess.check_output(["git", "show", f"{commit}:docker/{name}"])
-             for name in ("Dockerfile", ".dockerignore", "builder-entrypoint.sh", "requirements.desktop.txt")}
-    fingerprint = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode())
-    for name, data in sorted(files.items()):
-        fingerprint.update(name.encode() + b"\0" + data + b"\0")
-    label = "io.docver.toolchain=" + fingerprint.hexdigest()
+             for name in CONTEXT_FILES}
+    fingerprint = toolchain_fingerprint(inputs, files)
+    label = "io.docver.toolchain=" + fingerprint
     tag = "docver-builder:" + commit
     existing = subprocess.run(["docker", "image", "inspect", tag], capture_output=True, text=True)
     if existing.returncode == 0:
         details = json.loads(existing.stdout)[0]
-        if (details["Config"].get("Labels") or {}).get("io.docver.toolchain") != fingerprint.hexdigest():
+        if (details["Config"].get("Labels") or {}).get("io.docver.toolchain") != fingerprint:
             raise SystemExit("Commit tag already names a different toolchain; commit reviewed input changes first.")
         identity = details["Id"]
     else:

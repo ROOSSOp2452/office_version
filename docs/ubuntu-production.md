@@ -1,5 +1,7 @@
 # Ubuntu 24.04 deployment with shared SQLite
 
+For the WineHQ 11 unified builder, use [the current toolchain and release runbook](unified-builder.md).
+
 Target: **https://doc-ver.roosso.website**, Ubuntu 24.04 **amd64**. Django,
 Gunicorn and Nginx run on the host, sharing SQLite at
 `/opt/docver/data/database/db.sqlite3` with the build worker. Docker is used only

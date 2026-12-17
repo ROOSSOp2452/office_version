@@ -37,7 +37,8 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 Name: "startmenu"; Description: "Create a Start Menu shortcut"; Flags: checkedonce
 
 [Files]
-Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Defense in depth for onedir builds; the spec and driver also check onefile payloads.
+Source: "{#BundleDir}\*"; DestDir: "{app}"; Excludes: "icuuc.dll,icuuc74.dll,icudt74.dll,icuin74.dll,libgcc_s_seh-1.dll,libstdc++-6.dll"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{userdesktop}\Doc-Ver"; Filename: "{app}\Doc-Ver.exe"; Tasks: desktopicon

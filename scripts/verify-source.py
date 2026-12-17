@@ -12,6 +12,8 @@ def verify(repository, commit):
     required = {
         "docker/Dockerfile", "docker/builder-entrypoint.sh", "docker/build-desktop.py",
         "docker/requirements.desktop.txt", "docker/requirements.backend.txt",
+        "docker/.dockerignore", "docker/build-icu.sh", "docker/icu-forwarder.py",
+        "docker/bundle-policy.py", "docker/validate-toolchain.py", "docker/smoke.spec",
         "desktop/build.spec", "desktop/installer.iss", "desktop/docver.ico", "desktop/update-public-key.pem",
         "doc_ver/launch.py", "doc_ver/packaging_hooks/hook-django.py",
         "doc_ver/folio/migration_operations.py", "doc_ver/folio/build_config.py",

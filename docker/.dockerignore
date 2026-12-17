@@ -2,3 +2,9 @@
 !Dockerfile
 !requirements.desktop.txt
 !builder-entrypoint.sh
+!.dockerignore
+!build-icu.sh
+!icu-forwarder.py
+!bundle-policy.py
+!validate-toolchain.py
+!smoke.spec

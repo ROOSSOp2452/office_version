@@ -24,7 +24,7 @@ def export_source(commit, destination):
     repository = str(settings.BUILD_SOURCE_REPOSITORY)
     archive = destination.parent / "source.tar"
     allow = ["doc_ver/folio", "doc_ver/launch.py", "doc_ver/packaging_hooks/hook-django.py",
-             "desktop", "docker/build-desktop.py", "docker/requirements.desktop.txt"]
+             "desktop", "docker/build-desktop.py", "docker/requirements.desktop.txt", "docker/bundle-policy.py"]
     subprocess.run(["git", "-C", repository, "cat-file", "-e", commit + "^{commit}"], check=True, timeout=30,
                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     with archive.open("wb") as output:

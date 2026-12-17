@@ -1,4 +1,6 @@
 # Complete desktop dependency closure. --no-deps and pip check reject drift.
+# Shared by native Ubuntu Python 3.12.3 and Wine Windows Python 3.13.5.
+# Binary wheels only; missing wheels or incompatible metadata must fail, never downgrade.
 altgraph==0.17.5
 asgiref==3.13.0
 Django==6.1.3
