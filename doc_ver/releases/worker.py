@@ -151,7 +151,7 @@ def run_job(job):
             output_dir.mkdir()
             cache = Path(settings.BUILD_CACHE_ROOT).resolve() / job.platform
             cache.mkdir(parents=True, exist_ok=True)
-            args = ["docker", "run", "--pull=never", "--platform=linux/amd64", "--name", name, "--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+            args = ["docker", "run", "--init", "--pull=never", "--platform=linux/amd64", "--name", name, "--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges",
                     "--pids-limit=512", "--cpus=" + str(settings.BUILD_CPUS), "--memory=" + settings.BUILD_MEMORY,
                     "--memory-swap=" + settings.BUILD_MEMORY_SWAP,
                     "--user", f"{os.getuid()}:{os.getgid()}",
