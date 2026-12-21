@@ -264,7 +264,8 @@ def push(account, repo, graph, body, review=None):
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
 def endpoint(request, pk=None):
-    account = bearer(request)
+    from .clone import authenticated_account
+    account = bearer(request) or authenticated_account(request, pk)
     if not account:
         return JsonResponse({"error": "Sign in to Doc-Ver."}, status=401)
     try:

@@ -13,7 +13,13 @@ from .remote import NoRedirect, Remote, local_path
 from .session import access
 
 
-def client(url):
+def client(url, trusted_server=None, identity=None):
+    from .cloning import resolve
+    from .repository_urls import parse_url
+    from .configuration import default_server
+    server, (pk, _, _) = parse_url(url, trusted_server or default_server())
+    if not pk or identity:
+        return resolve(url, trusted_server, identity=identity)
     parts = urlsplit(url)
     # Validate the destination before retrieving its credential.
     remote = Remote(url, "")
@@ -38,7 +44,10 @@ def serialize(head):
     return nodes, keys.get(head.pk) if head else None
 
 
-def import_graph(repo, remote, graph):
+def import_graph(repo, remote, graph, checkpoint=None):
+    from .graph_format import validate_graph
+    validate_graph(graph)
+    checkpoint = checkpoint or (lambda message: None)
     nodes, refs = graph["nodes"], graph["refs"]
     known = dict(repo.commit_set.exclude(wire_key="").values_list("wire_key", "pk"))
     pending = dict(nodes)
@@ -49,6 +58,7 @@ def import_graph(repo, remote, graph):
         if not ready:
             raise ValueError("Remote commit graph contains an invalid parent.")
         for key in ready:
+            checkpoint('Importing commit')
             value = pending.pop(key)
             if identity(value) != key:
                 raise ValueError("Remote commit identifier failed verification.")
@@ -85,6 +95,8 @@ def import_graph(repo, remote, graph):
                         if storage.digest(data) != digest:
                             raise ValueError("Remote snapshot failed verification.")
                         storage.store(data)
+                    else:
+                        storage.load(digest)
                     snapshot = Snapshot.objects.filter(file=file, content_hash=digest).first()
                     if not snapshot:
                         used, total = service.storage_usage(repo, name)
@@ -142,6 +154,10 @@ def fetch(repo, remote):
     index_local(repo)
     graph = json.loads(remote.request("graph/"))
     known = import_graph(repo, remote, graph)
+    if getattr(remote, 'identity', None):
+        repo.remote_url = remote.canonical_url
+        repo.remote_identity = remote.identity
+        repo.save(update_fields=['remote_url', 'remote_identity'])
     return graph, known
 
 
@@ -164,7 +180,7 @@ def publish(repo, server, description, public, organization=None):
             pk = json.load(response)["repository"]
         repo.remote_url = f"{server}/api/repositories/{pk}/"
         repo.save(update_fields=["remote_url"])
-    remote = client(repo.remote_url)
+    remote = client(repo.remote_url, trusted_server=server, identity=repo.remote_identity)
     for branch in repo.branch_set.order_by("pk"):
         synchronize(repo, remote, "Push", branch.name)
     return "Published " + repo.remote_url
@@ -221,28 +237,9 @@ def synchronize(repo, remote, operation, branch_name=None):
     return f"{operation} complete on {branch.name}."
 
 
-def clone(folder, url):
-    remote = client(url)
-    if (
-        any(Path(folder).iterdir())
-        or Repository.objects.filter(root_path=str(Path(folder).resolve())).exists()
-    ):
-        raise ValueError("Choose an empty, unregistered folder.")
-    with transaction.atomic():
-        repo = service.initialize(folder)
-        repo.remote_url = remote.url
-        repo.save(update_fields=["remote_url"])
-        graph, known = fetch(repo, remote)
-        for name, key in graph["refs"].items():
-            if not key:
-                continue
-            commit = Commit.objects.get(repository=repo, pk=known[key])
-            if name == "main":
-                branches.materialize(repo, {}, branches.hashes(commit))
-                Branch.objects.filter(repository=repo, name="main").update(head=commit)
-            else:
-                branches.create(repo, name, commit)
-        return repo
+def clone(folder, url, **options):
+    from .cloning import clone as orchestrate
+    return orchestrate(folder, url, **options)
 
 
 def collaboration_listing(server):

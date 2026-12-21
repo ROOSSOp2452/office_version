@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "docver-cli"
+version = "0.1.0"
+description = "Doc-Ver CLI using the existing Folio engine and desktop session"
+requires-python = ">=3.12"
+dynamic = ["dependencies"]
+
+[project.scripts]
+docver = "folio.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["doc_ver"]
+include = ["folio*"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["docker/requirements.desktop.txt"]}

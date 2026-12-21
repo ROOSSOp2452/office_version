@@ -32,3 +32,8 @@
 .pytest_cache/
 .coverage
 htmlcov/
+/doc_ver/folio/migrations
+/doc_ver/user/migrations
+/doc_ver/user/migrations
+doc_ver/user/migrations/0012_repository_clone_identity.py
+/doc_ver/folio

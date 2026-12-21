@@ -55,6 +55,7 @@ class DeletedAccount(models.Model):
 
 
 class ManagedRepository(Repository):
+    clone_identity = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     owner = models.ForeignKey(Account, null=True, blank=True, on_delete=models.CASCADE, related_name="repositories")
     organization = models.ForeignKey("Organization", null=True, blank=True, on_delete=models.PROTECT, related_name="repositories")
     created_by = models.ForeignKey(Account, null=True, on_delete=models.SET_NULL, related_name="created_repositories")

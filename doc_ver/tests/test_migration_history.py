@@ -8,6 +8,37 @@ import unittest
 
 
 class MigrationHistoryTests(unittest.TestCase):
+    def test_server_clone_identity_backfills_distinct_existing_repositories(self):
+        code = '''
+import django
+django.setup()
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+targets = [("user", "0011_reserve_existing_namespaces"), ("folio", "0007_merge_author_history")]
+executor = MigrationExecutor(connection)
+executor.migrate(targets)
+apps = executor.loader.project_state(targets).apps
+Account = apps.get_model("user", "Account")
+Repo = apps.get_model("user", "ManagedRepository")
+owner = Account.objects.create(username="writer", email="writer@example.test", mobile="+919123456789")
+first = Repo.objects.create(owner=owner, name="First", name_key="first", root_path="remote/first")
+second = Repo.objects.create(owner=owner, name="Second", name_key="second", root_path="remote/second")
+executor = MigrationExecutor(connection)
+executor.migrate(executor.loader.graph.leaf_nodes())
+from user.models import ManagedRepository
+saved = list(ManagedRepository.objects.order_by("pk"))
+assert len(saved) == 2
+assert saved[0].clone_identity and saved[1].clone_identity
+assert saved[0].clone_identity != saved[1].clone_identity
+assert saved[0].name == "First" and saved[0].root_path == "remote/first"
+assert saved[1].owner_id == owner.pk
+connection.close()
+'''
+        with tempfile.TemporaryDirectory() as home:
+            env = dict(os.environ, DJANGO_SETTINGS_MODULE='doc_ver.settings', DJANGO_SECRET_KEY='isolated-migration-test',
+                       DOCVER_SQLITE_PATH=str(Path(home) / 'server.sqlite3'), DOCVER_INTERNAL_STORAGE=str(Path(home) / 'objects'))
+            subprocess.run([sys.executable, '-c', code], cwd=Path(__file__).resolve().parents[1], env=env, check=True, timeout=120)
+
     def check_history(self, branch):
         code = '''
 import django

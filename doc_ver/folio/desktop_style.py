@@ -1,4 +1,4 @@
-"""Light Windows appearance for the Doc-Ver desktop workspace."""
+"""Shared charcoal and teal appearance for the native desktop workspace."""
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
@@ -9,7 +9,7 @@ class ToolbarButton(QPushButton):
     def __init__(self, symbol, caption, value, dropdown=False):
         super().__init__()
         self.setObjectName("tool")
-        self.setFixedHeight(50)
+        self.setFixedHeight(42)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 3, 12, 3)
         icon = QLabel()
@@ -66,40 +66,62 @@ class ToolbarButton(QPushButton):
 
 
 STYLE = """
-QWidget { font: 9pt 'Segoe UI'; color: #24292f; background: #ffffff; }
-QMenuBar, QWidget#toolbar, QPushButton#tool { background: #24292e; color: white; }
-QMenuBar::item { padding: 4px 9px; background: transparent; }
-QMenuBar::item:selected, QPushButton#tool:hover, QPushButton#tool:focus { background: #343a40; }
-QPushButton#tool { border: 0; border-right: 1px solid #444b52; border-radius: 0; padding: 0; }
-QPushButton#tool QLabel { background: transparent; color: white; }
+QWidget { font: 9pt 'Segoe UI'; color: #e4e9ee; background: #20252b; }
+QWidget#toolbar, QWidget#composer, QMenuBar { background: #181d22; }
+QLabel { background: transparent; }
+QLabel#heading { font-size: 18pt; font-weight: 600; color: #61d6c3; }
+QLabel#brand { font-size: 11pt; font-weight: 700; color: #61d6c3; }
+QLabel#caption { color: #aab7c4; font-size: 8pt; }
 QLabel#toolValue { font-weight: 600; }
-QLabel#toolIcon { font-size: 16pt; }
-QLabel#caption { font-size: 8pt; color: #c9d1d9; }
-QWidget#sidebar, QWidget#composer { background: #f6f8fa; }
-QTabWidget::pane { border: 0; border-top: 1px solid #d1d5da; }
-QTabBar::tab { background: #f6f8fa; padding: 8px; border-bottom: 2px solid transparent; }
-QTabBar::tab:selected { color: #24292f; border-bottom: 2px solid #0969da; font-weight: 600; }
-QListWidget, QTableView { border: 0; outline: 0; gridline-color: #d8dee4; }
-QListWidget::item { padding: 6px; }
-QListWidget::item:selected { background: #dbeafe; color: #24292f; }
-QPushButton, QComboBox { border: 1px solid #c8cdd2; background: #f6f8fa; border-radius: 4px; padding: 4px 9px; }
-QPushButton:hover { background: #eaeef2; }
-QLineEdit, QPlainTextEdit { border: 1px solid #c8cdd2; border-radius: 4px; padding: 4px; }
-QLineEdit:focus, QPlainTextEdit:focus, QPushButton:focus { border: 1px solid #0969da; }
-QPushButton#primary { background: #0969da; color: white; border-color: #0860ca; font-weight: 600; }
-QPushButton#primary:hover { background: #075bbf; }
-QPushButton#primary:disabled { background: #94bcec; border-color: #94bcec; }
-QLabel#heading { font-size: 17pt; font-weight: 600; }
-QLabel#strip, QCheckBox#strip, QHeaderView::section { background: #f6f8fa; padding: 6px 10px; border: 0; border-bottom: 1px solid #d1d5da; }
-QSplitter::handle { background: #d1d5da; }
-QMenu { border: 1px solid #d1d5da; padding: 4px; }
+QPushButton#tool { background: #181d22; border: 0; border-radius: 0; padding: 0; }
+QPushButton#tool:hover { background: #303a43; }
+QPushButton#tool QLabel { background: transparent; }
+QPushButton, QComboBox, QToolButton { background: #2b333c; border: 1px solid #4b5865; border-radius: 4px; padding: 4px 8px; }
+QPushButton:hover, QToolButton:hover { background: #35434e; }
+QPushButton:checked { background: #21564f; border-color: #61d6c3; }
+QPushButton:disabled, QComboBox:disabled { color: #87939e; border-color: #39434d; }
+QPushButton#primary { background: #217568; color: #ffffff; font-weight: 600; }
+QLineEdit, QPlainTextEdit, QTextEdit, QTextBrowser, QAbstractSpinBox { background: #181d22; border: 1px solid #4b5865; border-radius: 3px; padding: 4px; selection-background-color: #28665d; }
+QLineEdit:focus, QPlainTextEdit:focus, QPushButton:focus, QComboBox:focus { border: 1px solid #61d6c3; }
+QListWidget, QTableView, QTreeView { background: #20252b; alternate-background-color: #262e36; border: 0; gridline-color: #46515c; selection-background-color: #315e68; selection-color: #ffffff; }
+QListWidget::item { padding: 5px; }
+QListWidget::item:selected { background: #315e68; }
+QHeaderView::section, QLabel#strip, QCheckBox#strip { background: #29323b; border: 0; border-bottom: 1px solid #46515c; padding: 4px 6px; }
+QTabWidget::pane { border: 0; }
+QTabBar::tab { background: #181d22; padding: 6px 10px; border-bottom: 2px solid transparent; }
+QTabBar::tab:selected { border-bottom: 2px solid #61d6c3; color: #61d6c3; }
+QSplitter::handle { background: #46515c; }
+QSplitter::handle:hover { background: #61d6c3; }
+QMenu, QComboBox QAbstractItemView { background: #29323b; border: 1px solid #56636f; padding: 3px; }
 QMenu::item { padding: 5px 20px; }
-QMenu::item:selected { color: white; background: #0969da; }
+QMenu::item:selected, QMenuBar::item:selected { background: #315e68; }
+QMenuBar::item { background: transparent; padding: 3px 8px; }
+QToolTip { color: #ffffff; background: #303e49; border: 1px solid #728392; padding: 4px; }
+QScrollBar:vertical { background: #181d22; width: 12px; }
+QScrollBar:horizontal { background: #181d22; height: 12px; }
+QScrollBar::handle { background: #596975; min-width: 24px; min-height: 24px; border-radius: 4px; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+QCheckBox::indicator { width: 13px; height: 13px; }
 """
-
 DARK_STYLE = STYLE
-for light, dark in (("#ffffff", "#0d1117"), ("#24292f", "#e6edf3"),
-                    ("#f6f8fa", "#161b22"), ("#d1d5da", "#30363d"),
-                    ("#c8cdd2", "#484f58"), ("#eaeef2", "#30363d"),
-                    ("#dbeafe", "#26456b")):
-    DARK_STYLE = DARK_STYLE.replace(light, dark)
+
+
+def apply_theme(app):
+    """Style parentless dialogs and native controls as well as the main window."""
+    from PySide6.QtGui import QPalette
+    app.setAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs, True)
+    app.setStyle("Fusion")
+    palette = QPalette()
+    for role, color in ((QPalette.ColorRole.Window, "#20252b"),
+                        (QPalette.ColorRole.Base, "#181d22"),
+                        (QPalette.ColorRole.AlternateBase, "#29323b"),
+                        (QPalette.ColorRole.Button, "#2b333c"),
+                        (QPalette.ColorRole.Text, "#e4e9ee"),
+                        (QPalette.ColorRole.WindowText, "#e4e9ee"),
+                        (QPalette.ColorRole.ButtonText, "#e4e9ee"),
+                        (QPalette.ColorRole.Highlight, "#315e68"),
+                        (QPalette.ColorRole.HighlightedText, "#ffffff")):
+        palette.setColor(role, QColor(color))
+    app.setPalette(palette)
+    app.setStyleSheet(STYLE)

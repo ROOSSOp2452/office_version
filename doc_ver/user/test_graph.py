@@ -189,7 +189,10 @@ class GraphIntegration(TestCase):
             graph_sync.synchronize(local, api, "Push")
             dest = Path(temp) / "clone"
             dest.mkdir()
-            with patch("folio.graph_sync.client", return_value=api):
+            api.canonical_url = 'http://localhost/writer/Budget.docver'
+            api.identity = {'origin': 'http://localhost', 'repository': self.repo.pk, 'identity': str(self.repo.clone_identity)}
+            api.default_branch = 'main'
+            with patch("folio.cloning.resolve", return_value=api):
                 clone = graph_sync.clone(dest, api.url)
             self.assertEqual((dest / path.name).read_bytes(), path.read_bytes())
             self.assertEqual(clone.branch_set.count(), 2)

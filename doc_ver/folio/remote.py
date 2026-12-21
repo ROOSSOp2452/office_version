@@ -20,6 +20,12 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+class RemoteHTTPError(ValueError):
+    def __init__(self, message, status):
+        super().__init__(message)
+        self.status = status
+
+
 class Remote:
     def __init__(self, url, token):
         parts = urlsplit(url.strip())
@@ -39,13 +45,16 @@ class Remote:
         req = Request(self.url + suffix, headers=headers, data=data)
         try:
             with self.opener.open(req, timeout=40) as response:
-                return response.read()
+                data = response.read(34 * 1024**2 + 1)
+                if len(data) > 34 * 1024**2:
+                    raise ValueError('Transfer exceeds the repository limit.')
+                return data
         except HTTPError as error:
             try:
                 reason = json.loads(error.read()).get("error")
             except ValueError:
                 reason = None
-            raise ValueError(reason or f"Repository request failed (HTTP {error.code}).") from None
+            raise RemoteHTTPError(reason or f"Repository request failed (HTTP {error.code}).", error.code) from None
 
     def manifest(self):
         return json.loads(self.request())["versions"]

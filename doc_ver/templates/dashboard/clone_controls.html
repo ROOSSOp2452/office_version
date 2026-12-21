@@ -1,0 +1,15 @@
+{% load static %}
+{% if clone_url %}
+<div class="clone-controls">
+  <label for="clone-url">HTTPS repository URL</label>
+  <div style="display:flex;flex-wrap:wrap;gap:.5rem;align-items:center">
+    <input id="clone-url" value="{{ clone_url }}" readonly style="flex:1;min-width:180px" aria-label="HTTPS repository URL">
+    <button type="button" data-copy-clone>Copy URL</button>
+  </div>
+  <p data-copy-status role="status" aria-live="polite"></p>
+  <div class="links"><a href="{{ desktop_clone_url }}">Open with Doc-Ver Desktop</a><a href="{% url 'archive' repo.pk %}">Download ZIP</a></div>
+  <p>CLI clone command</p><pre style="overflow-x:auto"><code>docver clone "{{ clone_url }}"</code></pre>
+  <p>Sign in through Doc-Ver Desktop before cloning. ZIP downloads contain the current documents, without repository history.</p>
+</div>
+<script src="{% static 'dashboard/assets/js/clone.js' %}" defer></script>
+{% else %}<p>This older repository name cannot be used in a canonical URL. Rename it in repository settings or use legacy cloning.</p>{% endif %}

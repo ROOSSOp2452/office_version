@@ -38,6 +38,7 @@ class ProtectionForm(forms.ModelForm):
 
 
 def desktop_listing(actor):
+    from folio.repository_urls import repository_path
     rows = []
     for repo in repositories.visible(actor).select_related("owner", "organization"):
         rows.append(dict(pk=repo.pk, name=repo.name, public=repo.public, namespace=repo.namespace,
@@ -45,6 +46,10 @@ def desktop_listing(actor):
             role=permissions.effective_role(actor, repo),
             category="personal" if repo.owner_id == actor.pk else "organization" if repo.organization_id else "shared",
             api_url=f"/api/repositories/{repo.pk}/", settings_url=f"/repositories/{repo.pk}/collaboration/"))
+        try:
+            rows[-1]['clone_path'] = repository_path(repo.namespace, repo.name)
+        except ValueError:
+            pass  # Old names remain accessible via the legacy API.
     return {"repositories": rows, "organizations": [dict(organization_id=m.organization_id,
         organization__name=m.organization.name, organization__slug=m.organization.slug,
         role=m.role, can_create=permissions.can_create(actor, m.organization))

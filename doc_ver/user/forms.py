@@ -90,6 +90,12 @@ class RepositoryForm(forms.Form):
             self.fields["organization"].queryset = Organization.objects.filter(pk__in=[o.pk for o in Organization.objects.filter(memberships__account=account) if can_create(account, o)])
 
     name = forms.CharField(max_length=100)
+    def clean_name(self):
+        from folio.repository_urls import component
+        try:
+            return component(self.cleaned_data['name'])
+        except ValueError as error:
+            raise forms.ValidationError(str(error)) from None
     description = forms.CharField(max_length=2000, required=False, widget=forms.Textarea(attrs={"rows": 3}))
     public = forms.BooleanField(required=False, label="Public repository")
 

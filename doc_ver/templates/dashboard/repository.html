@@ -1,6 +1,8 @@
 {% extends 'dashboard/base.html' %}{% block content %}<p><a href="{% url 'repository' repo.pk %}">{{ repo.namespace }} / {{ repo.name }}</a> · {% if repo.public %}Public{% else %}Private{% endif %} · {{ repo.status }}</p>
 
-<p>{{ repo.description }}</p><div class="links"><a href="{% url 'archive' repo.pk %}">Download ZIP</a><a href="{% url 'clone' repo.pk %}">Clone and synchronize</a><a href="docver://clone?url={{ request.scheme }}%3A%2F%2F{{ request.get_host|urlencode }}{% url 'sync' repo.pk %}">Open in Desktop Application</a><a href="{% url 'branch_review' repo.pk %}">Branches and reviews</a><a href="{% url 'storage' repo.pk %}">Storage</a>{% if can_manage %}<a href="{% url 'repo_settings' repo.pk %}">Settings</a>{% endif %}</div>
+<p>{{ repo.description }}</p>
+<details><summary class="primary">Clone</summary>{% include 'dashboard/clone_controls.html' %}<p><a href="{% url 'clone' repo.pk %}">Legacy access and server copy</a></p></details>
+<div class="links"><a href="{% url 'branch_review' repo.pk %}">Branches and reviews</a><a href="{% url 'storage' repo.pk %}">Storage</a>{% if can_manage %}<a href="{% url 'repo_settings' repo.pk %}">Settings</a>{% endif %}</div>
 
 <section><h2>Storage</h2>{% include 'dashboard/usage.html' %}<p>{{ document_count }} documents · {{ version_count }} versions · Created {{ repo.created_at }} · Updated {{ repo.updated }}</p></section>
 

@@ -3,7 +3,11 @@ from django.urls import path, reverse_lazy
 from . import copies, api, repo_views as repos, views
 
 from . import desktop_auth, graph, reviews, collaboration_views as collaboration
+from . import clone as cloning
 urlpatterns = [
+    path('api/clone/resolve/', cloning.resolve, name='clone_resolve'),
+    path('api/repositories/<int:pk>/resolve/', cloning.resolve, name='clone_resolve_identity'),
+    path('<str:namespace>/<str:name>.docver', cloning.landing, name='canonical_clone'),
     path("dashboard/collaboration/", collaboration.dashboard, name="collaboration"),
     path("organizations/<int:org_id>/logo/", collaboration.organization_logo, name="organization_logo"),
     path("organizations/<int:org_id>/", collaboration.dashboard, name="organization"),

@@ -1,5 +1,5 @@
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QInputDialog,
@@ -74,23 +74,63 @@ class DesktopActions:
         )
 
     def open_uri(self, uri):
-        parts = urlsplit(uri)
-        args = parse_qs(parts.query)
-        if parts.scheme in ("docver", "foliohistory") and parts.netloc == "clone" and args.get("url"):
-            self.clone_remote(args["url"][0])
+        if uri in ('docver://open', 'foliohistory://open'):
+            return
+        from .repository_urls import clone_uri
+        try:
+            url = clone_uri(uri, self.prefs.value('server', default_server()))
+        except ValueError as error:
+            QMessageBox.warning(self, 'Clone repository', str(error))
+            return
+        self.clone_remote(url)
 
     def clone_remote(self, url=None):
+        if self.future and self.modal:
+            return
         if not url:
-            url, ok = QInputDialog.getText(self, "Clone repository", "Repository API URL")
+            url, ok = QInputDialog.getText(self, "Clone repository", "HTTPS repository URL")
             if not ok:
                 return
+        from .repository_urls import parse_url
+        server = self.prefs.value('server', default_server())
+        try:
+            parse_url(url, server)
+        except ValueError as error:
+            QMessageBox.warning(self, 'Clone repository', str(error))
+            return
         folder = QFileDialog.getExistingDirectory(self, "Clone into an empty folder")
         if folder:
-            self.run_job(
-                lambda: graph_sync.clone(folder, url),
-                lambda r: self.reload_repos(r.pk),
-                "Cloning repository...",
-            )
+            if QMessageBox.question(self, 'Confirm clone', f'Clone {url}\ninto {folder}?') != QMessageBox.StandardButton.Yes:
+                return
+            from queue import Queue, Empty
+            from threading import Event
+            from PySide6.QtCore import QTimer
+            from PySide6.QtWidgets import QProgressDialog
+            cancelled, finished, updates = Event(), Event(), Queue()
+            dialog = QProgressDialog('Resolving repository', 'Cancel', 0, 0, self)
+            dialog.setWindowTitle('Clone repository')
+            dialog.setMinimumDuration(0)
+            dialog.canceled.connect(cancelled.set)
+            timer = QTimer(dialog)
+            def refresh():
+                try:
+                    while True:
+                        dialog.setLabelText(updates.get_nowait())
+                except Empty:
+                    pass
+                if finished.is_set():
+                    timer.stop()
+                    dialog.close()
+                    dialog.deleteLater()
+            timer.timeout.connect(refresh)
+            timer.start(100)
+            def work():
+                try:
+                    return graph_sync.clone(folder, url, trusted_server=server,
+                        progress=updates.put, cancelled=cancelled.is_set)
+                finally:
+                    finished.set()
+            self.run_job(work, lambda r: self.reload_repos(r.pk), 'Cloning repository...')
 
     def graph_sync(self, action=None):
         repo = self.repo
@@ -119,13 +159,14 @@ class DesktopActions:
                 labels = [f"{r['namespace']}/{r['name']} ({r['role']}; {r['category']})" for r in rows]
                 label, ok = QInputDialog.getItem(self, "Repositories", "Select repository to clone", labels, 0, False)
                 if ok:
-                    self.clone_remote(server + rows[labels.index(label)]["api_url"])
+                    row = rows[labels.index(label)]
+                    self.clone_remote(server + row.get('clone_path', row['api_url']))
             self.run_job(lambda: graph_sync.collaboration_listing(server), choose, "Loading authorized repositories...")
             return
         if action in ("Repository settings", "Merge requests"):
             import webbrowser
             parts = urlsplit(repo.remote_url)
-            pk = parts.path.rstrip("/").split("/")[-1]
+            pk = repo.remote_identity.get('repository') or parts.path.rstrip("/").split("/")[-1]
             suffix = "collaboration" if action == "Repository settings" else "branches"
             webbrowser.open(f"{parts.scheme}://{parts.netloc}/repositories/{pk}/{suffix}/")
             return
@@ -138,7 +179,8 @@ class DesktopActions:
         if action == "Publish repository":
             self.publish_to_owner(repo)
             return
-        work = lambda: graph_sync.synchronize(repo, graph_sync.client(repo.remote_url), action)
+        work = lambda: graph_sync.synchronize(repo, graph_sync.client(repo.remote_url,
+            trusted_server=self.prefs.value('server', default_server()), identity=repo.remote_identity), action)
 
         def done(message):
             self.history()
@@ -208,7 +250,7 @@ class DesktopActions:
             def work():
                 import json
 
-                remote = graph_sync.client(repo.remote_url)
+                remote = graph_sync.client(repo.remote_url, trusted_server=self.prefs.value('server', default_server()), identity=repo.remote_identity)
                 graph = json.loads(
                     remote.request("graph/", json.dumps(payload).encode(), "application/json")
                 )

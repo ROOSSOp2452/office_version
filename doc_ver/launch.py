@@ -13,12 +13,20 @@ def main():
     from PySide6.QtWidgets import QApplication, QMessageBox
     from folio.window import Window
     app = QApplication(sys.argv)
+    from folio.desktop_style import apply_theme
+    apply_theme(app)
     app.setApplicationName("Doc-Ver")
     from pathlib import Path
     from PySide6.QtGui import QIcon
     app.setWindowIcon(QIcon(str(Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent / "desktop")) / ("app.ico" if getattr(sys, "frozen", False) else "docver.ico"))))
     from folio.version import VERSION
     app.setApplicationVersion(VERSION)
+    if "--smoke-test" in sys.argv:
+        # Keep automated EXE checks separate from the user's desktop preferences.
+        from PySide6.QtCore import QSettings
+        QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+        QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope,
+                          str(settings.DATA / "smoke-preferences"))
     lock = QLockFile(str(settings.DATA / "app.lock"))
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from hashlib import sha256

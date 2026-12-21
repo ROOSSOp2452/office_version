@@ -4,7 +4,8 @@ from django.db import models
 class Repository(models.Model):
     desktop_description = models.TextField(blank=True)
     publish_public = models.BooleanField(default=False)
-    remote_url = models.URLField(blank=True)
+    remote_url = models.URLField(blank=True, max_length=2048)
+    remote_identity = models.JSONField(default=dict, blank=True)
     remote_refs = models.JSONField(default=dict)
     active_branch = models.CharField(max_length=100, default="main")
     root_path = models.TextField(unique=True)

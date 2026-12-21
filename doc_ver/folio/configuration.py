@@ -27,4 +27,4 @@ def migrate_preferences(prefs):
 
 def default_server():
     from .build_config import SERVER_URL
-    return os.environ.get("DOCVER_SERVER_URL", SERVER_URL).strip()
+    return os.environ.get("DOCVER_SERVER_URL", SERVER_URL or 'https://doc-ver.roosso.website').strip()

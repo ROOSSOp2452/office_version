@@ -47,6 +47,11 @@ def record(account, repo, action, previous=None, updated=None):
 
 @transaction.atomic
 def save_repository(account, fields, pk=None, root_path=None):
+    from folio.repository_urls import component
+    try:
+        component(fields['name'])
+    except ValueError as error:
+        raise ValidationError(str(error)) from None
     from .models import Organization
     from .permissions import can_create
     Account.objects.select_for_update().get(pk=account.pk, status=Account.State.ACTIVE)

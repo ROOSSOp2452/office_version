@@ -99,6 +99,7 @@ def remove(request, pk):
 
 def detail(request, pk, storage_only=False):
     repo = service.access(request.user, pk)
+    from .clone import context as clone_context
     if request.user.is_authenticated:
         RepositoryVisit.objects.update_or_create(account=request.user, repository=repo)
     rows = list(service.document_rows(repo))
@@ -124,7 +125,7 @@ def detail(request, pk, storage_only=False):
         "storage": service.usage(sum(f.size for f in rows)+sum(extra.values()), settings.REPOSITORY_BYTES),
         "can_write": service.can_write(request.user, repo),
         "can_manage": allows(request.user, repo, "maintain"),
-        "effective_role": effective_role(request.user, repo)})
+        "effective_role": effective_role(request.user, repo), **clone_context(request, repo)})
 
 
 @login_required
@@ -292,4 +293,5 @@ def clone(request, pk):
         DesktopToken.objects.filter(expires__lte=timezone.now()).delete()
         DesktopToken.objects.create(digest=token_digest(token), account=request.user, repository=repo,
             expires=timezone.now()+timedelta(hours=1), session_hash=request.user.get_session_auth_hash())
-    return render(request, "dashboard/clone.html", {"title": "Clone and synchronize", "repo": repo, "token": token})
+    from .clone import context
+    return render(request, "dashboard/clone.html", {"title": "Clone and synchronize", "repo": repo, "token": token, **context(request, repo)})

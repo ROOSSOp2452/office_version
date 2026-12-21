@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt, QSettings, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
     QLineEdit, QListWidget, QMainWindow, QMessageBox, QPushButton, QSplitter, QTabWidget,
-    QTableView, QVBoxLayout, QWidget, QStackedWidget, QPlainTextEdit, QMenu, QCheckBox)
+    QTableView, QVBoxLayout, QWidget, QStackedWidget, QPlainTextEdit, QMenu, QCheckBox, QSizePolicy)
 from .desktop_style import STYLE, ToolbarButton
 from .diff_table import DiffTable
 
@@ -44,13 +44,15 @@ class Comparison(QWidget):
         self.files = QListWidget()
         self.summary = QLabel("No changes")
         self.summary.setWordWrap(True)
+        self.summary.setMaximumHeight(32)
+        self.summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.grid = QTableView()
         self.model = DiffTable(self.grid)
         self.grid.setModel(self.model)
         from .diff_delegate import DiffDelegate
         self.diff_delegate = DiffDelegate(self.grid)
         self.grid.setItemDelegateForColumn(3, self.diff_delegate)
-        self.grid.setStyleSheet("QTableView { font: 10pt 'Consolas'; selection-background-color: #b6d8fc; selection-color: #24292f; }")
+        self.grid.setStyleSheet("QTableView { font: 10pt 'Consolas'; selection-background-color: #315e68; selection-color: #ffffff; }")
         self.grid.setShowGrid(False)
         self.grid.setWordWrap(True)
         self.grid.setTextElideMode(Qt.TextElideMode.ElideNone)
@@ -74,11 +76,12 @@ class Comparison(QWidget):
         header.sectionResized.connect(lambda col, old, new: self.reflow.start(50) if col == 3 else None)
         self.summary.setObjectName("strip")
         if not staging:
-            layout.addWidget(self.files, 1)
+            self.files.setMaximumHeight(78)
+            layout.addWidget(self.files)
         layout.addWidget(self.summary)
         self.formatting = QCheckBox("Show formatting and package details")
         self.formatting.toggled.connect(lambda: self.select(self.files.currentRow()))
-        layout.addWidget(self.formatting)
+
         navigation = QHBoxLayout()
         granularity = QComboBox()
         granularity.addItems(["Word changes", "Character changes"])
@@ -87,11 +90,21 @@ class Comparison(QWidget):
             self.grid.viewport().update()
             self.grid.resizeRowsToContents()
         granularity.currentIndexChanged.connect(set_granularity)
+        navigation.setContentsMargins(4, 3, 4, 3)
         navigation.addWidget(granularity)
-        navigation.addWidget(button("Side by side", self.side_by_side))
+        navigation.addWidget(self.formatting)
+        text_mode = button("Side by side", self.side_by_side)
+        navigation.addWidget(text_mode)
         navigation.addStretch()
-        navigation.addWidget(button("Previous change", lambda: self.navigate(-1)))
-        navigation.addWidget(button("Next change", lambda: self.navigate(1)))
+        previous = button("Previous change", lambda: self.navigate(-1))
+        following = button("Next change", lambda: self.navigate(1))
+        navigation.addWidget(previous)
+        navigation.addWidget(following)
+        self.text_controls = (granularity, text_mode, previous, following)
+        self.preview_toggle = QCheckBox("Page preview")
+        self.preview_toggle.setChecked(True)
+        self.preview_toggle.toggled.connect(lambda: self.select(self.files.currentRow()))
+        navigation.addWidget(self.preview_toggle)
         self.navigation = QWidget()
         self.navigation.setLayout(navigation)
         layout.addWidget(self.navigation)
@@ -148,7 +161,7 @@ class Comparison(QWidget):
             for action, kind, location, before, after in self.model.rows:
                 body.append(f"<h4>{escape(kind)} {escape(location)}</h4>" +
                             html_diff(before, after, revised, self.diff_delegate.characters))
-            browser.setHtml("".join(body))
+            browser.setHtml("".join(body).replace('#24292f', '#e4e9ee').replace('#acf2bd', '#165d3c').replace('#ffb8b0', '#7c2934'))
             split.addWidget(browser)
         dialog.exec()
 
@@ -209,7 +222,10 @@ class Comparison(QWidget):
         row = self.rows[index] if 0 <= index < len(self.rows) else {}
         suffix = Path(row.get("file_path", "")).suffix.lower()
         is_office = suffix in (".docx", ".pptx") and bool(row.get("before_hash") or row.get("current_hash"))
-        self.office.setVisible(is_office)
+        self.preview_toggle.setVisible(is_office)
+        self.office.setVisible(is_office and self.preview_toggle.isChecked())
+        for control in self.text_controls:
+            control.setVisible(not (is_office and self.preview_toggle.isChecked()))
         if is_office:
             from . import storage
             try:
@@ -218,7 +234,7 @@ class Comparison(QWidget):
                     storage.load(row["current_hash"]) if row.get("current_hash") else None, diff)
             except (ValueError, OSError) as error:
                 self.office.info.setText(f"Preview unavailable: {error}")
-        self.grid.setVisible(not is_excel)
+        self.grid.setVisible(not is_excel and not (is_office and self.preview_toggle.isChecked()))
         self.navigation.setVisible(not is_excel)
         self.excel.setVisible(is_excel)
         if is_excel:
@@ -237,10 +253,11 @@ class Comparison(QWidget):
                              ("No line, table or media differences." if index >= 0 else "No changes"))
         self.summary.setTextFormat(Qt.TextFormat.PlainText)
         self.summary.setText(f"{self.rows[index]['file_path']}    ·    {summary}" if index >= 0 else summary)
+        self.summary.setToolTip(self.summary.text())
         details = {"Run formatting", "Paragraph formatting", "Text formatting", "Cell formatting", "Package part", "Section"}
         if any(r[1] == "Package part" for r in diff):
             self.summary.setText(self.summary.text() + "\nPackage details may include unsupported elements; these require whole-document staging.")
-        self.formatting.setVisible(any(row[1] in details for row in diff))
+        self.formatting.setVisible(not is_excel and not (is_office and self.preview_toggle.isChecked()) and any(row[1] in details for row in diff))
         visible = [row for row in diff if row[1] not in details or self.formatting.isChecked()]
         if self.formatting.isChecked():
             # Old snapshots also contain locations sorted as strings.
@@ -270,6 +287,8 @@ class Comparison(QWidget):
         self.files.item(index).setCheckState(Qt.CheckState.PartiallyChecked)
 
     def restore_excel(self, selected):
+        if self.excel.future or not self.excel.names:
+            return
         row = self.rows[self.files.currentRow()]
         window = self.window()
         target = row.get("before_hash") if self.staging else row.get("current_hash")
@@ -333,10 +352,11 @@ class Window(DesktopActions, QMainWindow):
         view = self.menuBar().addMenu("&View")
         view.addAction("Changes", lambda: self.tabs.setCurrentIndex(0), "Ctrl+1")
         view.addAction("History", lambda: self.tabs.setCurrentIndex(1), "Ctrl+2")
-        theme = view.addAction("Dark theme")
-        theme.setCheckable(True)
-        theme.setChecked(self.prefs.value("dark_theme", False, type=bool))
-        theme.toggled.connect(self.set_theme)
+        sidebar_action = view.addAction("Document sidebar")
+        sidebar_action.setCheckable(True)
+        sidebar_action.setChecked(True)
+        sidebar_action.setShortcut("Ctrl+B")
+        sidebar_action.toggled.connect(lambda visible: self.tabs.setVisible(visible))
         repository = self.menuBar().addMenu("&Repository")
         repository.addAction("Remote sync…", self.graph_sync)
         self.settings_btn = repository.addAction("Repository settings…", self.settings)
@@ -360,25 +380,27 @@ class Window(DesktopActions, QMainWindow):
         top = QHBoxLayout(toolbar)
         top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(0)
+        brand = QLabel("DOC·VER")
+        brand.setObjectName("brand")
+        brand.setContentsMargins(10, 0, 10, 0)
+        top.addWidget(brand)
         self.repo_button = ToolbarButton("repository", "Current repository", "Select repository", True)
-        self.repo_button.setFixedWidth(280)
+        self.repo_button.setMinimumWidth(180)
         self.repo_menu = QMenu(self)
         self.repo_button.clicked.connect(lambda: self.repo_menu.popup(
             self.repo_button.mapToGlobal(self.repo_button.rect().bottomLeft())))
         self.branch_button = ToolbarButton("branch", "Current branch", "—", True)
-        self.branch_button.setFixedWidth(230)
+        self.branch_button.setMinimumWidth(120)
         self.branch_button.clicked.connect(self.show_branch_menu)
         self.sync_button = ToolbarButton("sync", "Remote", "Publish repository")
-        self.sync_button.setFixedWidth(200)
+        self.sync_button.setMinimumWidth(140)
         self.sync_button.clicked.connect(lambda: self.graph_sync(
             "Fetch" if self.repo.remote_url else "Publish repository"))
         for control in (self.repo_button, self.branch_button, self.sync_button):
             top.addWidget(control)
         top.addStretch()
-        self.pull_button = button("Pull origin", lambda: self.graph_sync("Pull"))
-        self.push_button = button("Push origin", lambda: self.graph_sync("Push"))
-        top.addWidget(self.pull_button)
-        top.addWidget(self.push_button)
+        self.pull_button = repository.addAction("Pull origin", lambda: self.graph_sync("Pull"))
+        self.push_button = repository.addAction("Push origin", lambda: self.graph_sync("Push"))
         top.addWidget(button("Account", self.account_settings))
         layout.addWidget(toolbar)
         self.welcome, welcome_layout = panel()
@@ -400,14 +422,14 @@ class Window(DesktopActions, QMainWindow):
         layout.addWidget(self.welcome, 1)
 
         self.workspace = QSplitter()
-        self.workspace.setHandleWidth(1)
+        self.workspace.setHandleWidth(5)
         self.workspace.setChildrenCollapsible(False)
         layout.addWidget(self.workspace, 1)
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         self.tabs.tabBar().setExpanding(True)
         self.workspace.addWidget(self.tabs)
-        self.workspace.splitterMoved.connect(lambda position, index: self.repo_button.setFixedWidth(position))
+        self.tabs.setMinimumWidth(190)
         changes, parts = panel()
         self.count_label = QCheckBox("0 changed files")
         self.count_label.clicked.connect(self.toggle_all_files)
@@ -425,6 +447,10 @@ class Window(DesktopActions, QMainWindow):
         self.description = QPlainTextEdit()
         self.description.setFixedHeight(72)
         self.description.setPlaceholderText("Description")
+        self.description.hide()
+        description_toggle = QCheckBox("Add description")
+        description_toggle.toggled.connect(self.description.setVisible)
+        form.addWidget(description_toggle)
         form.addWidget(self.description)
         self.commit_btn = button("Commit", self.commit)
         self.commit_btn.setShortcut("Ctrl+Return")
@@ -448,7 +474,7 @@ class Window(DesktopActions, QMainWindow):
         self.details = QStackedWidget()
         self.workspace.addWidget(self.details)
         self.workspace.setStretchFactor(1, 1)
-        self.workspace.setSizes([280, 890])
+        self.workspace.setSizes([210, 960])
         self.changes_detail = QStackedWidget()
         self.details.addWidget(self.changes_detail)
         empty, empty_layout = panel()
@@ -499,12 +525,14 @@ class Window(DesktopActions, QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(200)
-        self.set_theme(theme.isChecked())
+        self.set_theme(True)
 
     def set_theme(self, dark):
-        from .desktop_style import DARK_STYLE
-        self.setStyleSheet(DARK_STYLE if dark else STYLE)
-        self.prefs.setValue("dark_theme", dark)
+        from .desktop_style import apply_theme
+        from PySide6.QtWidgets import QApplication
+        dark = True
+        apply_theme(QApplication.instance())
+        self.prefs.setValue("dark_theme", True)
         for comparison in (self.working, self.historical):
             comparison.model.dark = dark
             comparison.diff_delegate.dark = dark
