@@ -345,9 +345,9 @@ class Window(DesktopActions, QMainWindow):
         self.setCentralWidget(base)
         self.setStyleSheet(STYLE)
         file_menu = self.menuBar().addMenu("&File")
-        file_menu.addAction("New repository…", self.create_repo)
-        file_menu.addAction("Add local repository…", self.add_repo)
-        file_menu.addAction("Clone repository…", self.clone_remote)
+        file_menu.addAction("New workspace…", self.create_repo)
+        file_menu.addAction("Add local workspace…", self.add_repo)
+        file_menu.addAction("Copy online workspace…", self.clone_remote)
         file_menu.addSeparator()
         file_menu.addAction("Exit", self.close)
         view = self.menuBar().addMenu("&View")
@@ -358,11 +358,11 @@ class Window(DesktopActions, QMainWindow):
         sidebar_action.setChecked(True)
         sidebar_action.setShortcut("Ctrl+B")
         sidebar_action.toggled.connect(lambda visible: self.tabs.setVisible(visible))
-        repository = self.menuBar().addMenu("&Repository")
-        repository.addAction("Remote sync…", self.graph_sync)
-        self.settings_btn = repository.addAction("Repository settings…", self.settings)
-        branch = self.menuBar().addMenu("&Branch")
-        self.manage_branches = branch.addAction("Manage branches…", self.branch_actions)
+        repository = self.menuBar().addMenu("&Workspace")
+        repository.addAction("Online sync…", self.graph_sync)
+        self.settings_btn = repository.addAction("Workspace settings…", self.settings)
+        branch = self.menuBar().addMenu("Workspace &Line")
+        self.manage_branches = branch.addAction("Manage lines…", self.branch_actions)
         tools = self.menuBar().addMenu("&Tools")
         from .integration import show_registration
         tools.addAction("Register desktop links...", lambda: show_registration(self))
@@ -385,16 +385,17 @@ class Window(DesktopActions, QMainWindow):
         brand.setObjectName("brand")
         brand.setContentsMargins(10, 0, 10, 0)
         top.addWidget(brand)
-        self.repo_button = ToolbarButton("repository", "Current repository", "Select repository", True)
+        self.repo_button = ToolbarButton("repository", "Current workspace", "Select workspace", True)
         self.repo_button.setMinimumWidth(180)
         self.repo_menu = QMenu(self)
         self.repo_button.clicked.connect(lambda: self.repo_menu.popup(
             self.repo_button.mapToGlobal(self.repo_button.rect().bottomLeft())))
-        self.branch_button = ToolbarButton("branch", "Current branch", "—", True)
+        self.branch_button = ToolbarButton("branch", "Current line", "—", True)
         self.branch_button.setMinimumWidth(120)
         self.branch_button.clicked.connect(self.show_branch_menu)
-        self.sync_button = ToolbarButton("sync", "Remote", "Publish repository")
-        self.sync_button.setMinimumWidth(140)
+        self.sync_button = ToolbarButton("sync", "Online Workspace", "Publish Workspace")
+        self.sync_button.setObjectName("syncPrimary")
+        self.sync_button.setMinimumWidth(230)
         self.sync_ahead = self.sync_behind = 0
         self.sync_next = "Fetch"
         self.sync_failed = False
@@ -414,9 +415,9 @@ class Window(DesktopActions, QMainWindow):
         welcome_layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignCenter)
         for label, slot in (("Sign in through your browser…", self.account_settings),
                             ("Create an account…", lambda: self.account_settings(register=True)),
-                            ("Clone a repository…", self.clone_remote),
-                            ("Create a new repository…", self.create_repo),
-                            ("Add an existing repository…", self.add_repo)):
+                            ("Open an online workspace…", self.clone_remote),
+                            ("Create a new workspace…", self.create_repo),
+                            ("Add an existing workspace…", self.add_repo)):
             control = button(label, slot)
             control.setFixedWidth(260)
             welcome_layout.addWidget(control, alignment=Qt.AlignmentFlag.AlignCenter)
@@ -457,7 +458,7 @@ class Window(DesktopActions, QMainWindow):
         form.addWidget(self.description)
         self.upload_commit = QCheckBox("Upload saved version to Online Workspace")
         self.upload_commit.setChecked(True)
-        self.upload_commit.setToolTip("Save locally, then upload to the connected repository so collaborators can clone and merge it.")
+        self.upload_commit.setToolTip("Save locally, then upload to the Online Workspace so collaborators can open or combine the changes.")
         self.upload_commit.toggled.connect(self.update_commit_label)
         form.addWidget(self.upload_commit)
         self.commit_btn = button("Save Version", self.commit)
@@ -489,7 +490,7 @@ class Window(DesktopActions, QMainWindow):
         title = QLabel("No local changes")
         title.setObjectName("heading")
         empty_layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignCenter)
-        empty_layout.addWidget(QLabel("Edit a document in your repository to see changes here."),
+        empty_layout.addWidget(QLabel("Edit a document in your workspace to see changes here."),
                                alignment=Qt.AlignmentFlag.AlignCenter)
         empty_layout.addWidget(button("Show in Explorer", lambda: QDesktopServices.openUrl(
             QUrl.fromLocalFile(self.repo.root_path))), alignment=Qt.AlignmentFlag.AlignCenter)
@@ -505,7 +506,7 @@ class Window(DesktopActions, QMainWindow):
             box.setMinimumWidth(60)
             bar.addWidget(box, 1)
         bar.addWidget(button("Compare", self.compare))
-        self.revert_btn = button("Revert commit…", self.revert_commit)
+        self.revert_btn = button("Undo saved version…", self.revert_commit)
         bar.addWidget(self.revert_btn)
         parts.addLayout(bar)
         self.historical = Comparison()
@@ -559,8 +560,8 @@ class Window(DesktopActions, QMainWindow):
             action.setToolTip(repo.root_path)
             action.triggered.connect(lambda checked=False, pk=repo.pk: self.switch(pk))
         self.repo_menu.addSeparator()
-        self.repo_menu.addAction("Add local repository…", self.add_repo)
-        self.repo_menu.addAction("New repository…", self.create_repo)
+        self.repo_menu.addAction("Add local workspace…", self.add_repo)
+        self.repo_menu.addAction("New workspace…", self.create_repo)
         if repositories and selected not in {r.pk for r in repositories}:
             selected = repositories[0].pk
         self.switch(selected)
@@ -573,8 +574,8 @@ class Window(DesktopActions, QMainWindow):
             action.setChecked(name == self.repo.active_branch)
             action.triggered.connect(lambda checked=False, branch=name: self.branch_actions("Switch", branch))
         menu.addSeparator()
-        menu.addAction("New branch…", lambda: self.branch_actions("Create"))
-        menu.addAction("Manage branches…", self.branch_actions)
+        menu.addAction("New workspace line…", lambda: self.branch_actions("Create"))
+        menu.addAction("Manage lines…", self.branch_actions)
         menu.exec(self.branch_button.mapToGlobal(self.branch_button.rect().bottomLeft()))
         menu.deleteLater()
 
@@ -662,7 +663,7 @@ class Window(DesktopActions, QMainWindow):
             self.working.select(self.working.files.currentRow())
         self.update_selection()
         self.changes_detail.setCurrentIndex(int(bool(rows)))
-        self.status.setText(f"{len(rows)} pending document(s)" if rows else "Unmodified · All documents match the latest commit")
+        self.status.setText(f"{len(rows)} pending document(s)" if rows else "Unmodified · All documents match the latest saved version")
 
     def update_selection(self):
         files = self.working.files
@@ -785,22 +786,22 @@ class Window(DesktopActions, QMainWindow):
         choices = {f"#{s.pk}  {s.branch_name}  ·  {s.created_at.astimezone():%d %b %Y, %H:%M}": s.pk
                    for s in repo.stash_set.order_by("-pk")}
         if not choices:
-            QMessageBox.information(self, "Restore stash", "This repository has no saved stashes.")
+            QMessageBox.information(self, "Resume saved changes", "This workspace has no saved changes to resume.")
             return
-        choice, ok = QInputDialog.getItem(self, "Restore stash", "Restore as pending changes",
+        choice, ok = QInputDialog.getItem(self, "Resume saved changes", "Restore as pending changes",
                                           list(choices), 0, False)
         if ok:
             self.run_job(lambda: working_copy.restore_stash(repo, choices[choice]),
-                         self.changes_finished, "Restoring stash…")
+                         self.changes_finished, "Resuming saved changes…")
 
     def revert_commit(self):
         repo, commit_id = self.repo, self.right.currentData()
-        if commit_id and QMessageBox.question(self, "Revert commit",
-                f"Create a new commit reversing #{commit_id} on {repo.active_branch}? "
-                "Merge commits are reversed relative to their first parent.",
+        if commit_id and QMessageBox.question(self, "Undo saved version",
+                f"Save a new version that reverses #{commit_id} on {repo.active_branch}? "
+                "For combined versions, this uses the first version as the starting point.",
                 defaultButton=QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
             self.run_job(lambda: working_copy.revert(repo, commit_id),
-                         self.changes_finished, "Reverting commit…")
+                         self.changes_finished, "Saving the reversed version…")
 
     def commit(self):
         repo, msg, expected = self.repo, self.message.text(), service.signature(self.rows)
@@ -855,7 +856,7 @@ class Window(DesktopActions, QMainWindow):
                 self.status.setText(message)
                 self.statusBar().showMessage(message, 15000)
         if repo:
-            self.run_job(work, finished, "Saving commit and uploading to Doc-Ver…" if upload else "Creating commit…")
+            self.run_job(work, finished, "Saving version and uploading to Doc-Ver…" if upload else "Saving version…")
 
     def update_commit_label(self):
         if self.repo:
@@ -903,6 +904,9 @@ class Window(DesktopActions, QMainWindow):
             label, action = "Check for Updates", "Fetch"
         self.sync_next = action
         self.sync_button.set_value(label)
+        self.sync_button.setProperty("attention", action in ("Publish repository", "Push", "Pull", "Sync"))
+        self.sync_button.style().unpolish(self.sync_button)
+        self.sync_button.style().polish(self.sync_button)
         self.sync_button.setEnabled(bool(self.repo))
         last = self.prefs.value(f"sync/last-success/{self.repo.pk}", "") if self.repo else ""
         detail = f"Last successful sync: {last}. " if last else ""

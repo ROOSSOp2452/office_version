@@ -1,5 +1,5 @@
 {% extends 'dashboard/base.html' %}{% load static %}{% block content %}
-<p><a href="{% url 'repository' repo.pk %}">{{ repo.name }}</a> / {{ title }}</p>
+<p><a href="{% url 'repository' repo.pk %}">{{ repo.name }}</a> / {{ title }}{% if preview_download %} · <a href="{{ preview_download }}">Download original workbook</a>{% endif %}</p>
 {{ excel|json_script:'excel-data' }}
 <section id="excel-viewer" aria-label="Excel workbook comparison">
   <div class="excel-toolbar"><label>Comparison <select id="excel-mode"><option value="unified">Unified</option><option value="split">Side by side</option></select></label>

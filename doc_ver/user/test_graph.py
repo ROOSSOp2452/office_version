@@ -214,6 +214,45 @@ class GraphIntegration(TestCase):
             graph_sync.synchronize(clone, api, "Pull")
             self.assertEqual((dest / path.name).read_bytes(), path.read_bytes())
 
+    def test_office_documents_keep_exact_bytes_through_graph_upload_and_download(self):
+        from io import BytesIO
+        from openpyxl import Workbook
+        from pptx import Presentation
+        from folio.graph_format import identity, node
+        from django.utils import timezone
+        from .models import GraphObject
+
+        word = document("Word payload")
+        book = Workbook()
+        book.active["A1"] = "Excel payload"
+        excel = BytesIO()
+        book.save(excel)
+        book.close()
+        deck = Presentation()
+        deck.slides.add_slide(deck.slide_layouts[6])
+        pptx = BytesIO()
+        deck.save(pptx)
+        payloads = {"Office/Notes.docx": word, "Office/Budget.xlsx": excel.getvalue(),
+                    "Office/Slides.pptx": pptx.getvalue()}
+        files = {name: sha256(data).hexdigest() for name, data in payloads.items()}
+        value = node("Upload office documents", "", timezone.now().isoformat(), [], files)
+        key = identity(value)
+        body = {"branch": "main", "base": None, "head": key, "nodes": {key: value},
+                "objects": {files[name]: base64.b64encode(data).decode() for name, data in payloads.items()}}
+
+        response = self.client.post(self.url, body, content_type="application/json", headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.json())
+        graph = self.client.get(self.url, headers=self.headers).json()
+        self.assertEqual(graph["nodes"][key]["files"], files)
+        for name, original in payloads.items():
+            digest = files[name]
+            stored = GraphObject.objects.get(repository=self.repo, digest=digest)
+            from user import object_store
+            self.assertEqual(object_store.read(stored), original)
+            downloaded = self.client.get(self.url + "?object=" + digest, headers=self.headers)
+            self.assertEqual(downloaded.status_code, 200)
+            self.assertEqual(downloaded.content, original)
+
     def test_conflicting_word_review_merges_selected_paragraphs(self):
         from io import BytesIO
         from docx import Document

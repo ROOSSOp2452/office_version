@@ -9,7 +9,7 @@ class ToolbarButton(QPushButton):
     def __init__(self, symbol, caption, value, dropdown=False):
         super().__init__()
         self.setObjectName("tool")
-        self.setFixedHeight(42)
+        self.setFixedHeight(48)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 3, 12, 3)
         icon = QLabel()
@@ -81,6 +81,9 @@ QPushButton:hover, QToolButton:hover { background: #35434e; }
 QPushButton:checked { background: #21564f; border-color: #61d6c3; }
 QPushButton:disabled, QComboBox:disabled { color: #87939e; border-color: #39434d; }
 QPushButton#primary { background: #217568; color: #ffffff; font-weight: 600; }
+QPushButton#syncPrimary { background: #125e55; border: 1px solid #61d6c3; font-weight: 700; padding: 3px 10px; }
+QPushButton#syncPrimary[attention="true"] { background: #217568; border: 2px solid #8ce8d9; color: #ffffff; }
+QPushButton#syncPrimary:hover { background: #2b8174; }
 QLineEdit, QPlainTextEdit, QTextEdit, QTextBrowser, QAbstractSpinBox { background: #181d22; border: 1px solid #4b5865; border-radius: 3px; padding: 4px; selection-background-color: #28665d; }
 QLineEdit:focus, QPlainTextEdit:focus, QPushButton:focus, QComboBox:focus { border: 1px solid #61d6c3; }
 QListWidget, QTableView, QTreeView { background: #20252b; alternate-background-color: #262e36; border: 0; gridline-color: #46515c; selection-background-color: #315e68; selection-color: #ffffff; }

@@ -1,0 +1,7 @@
+{% extends 'dashboard/base.html' %}{% block content %}
+<p><a href="{% url 'history' repo.pk version.file_id %}">{{ filename }} history</a></p>
+<p><a class="button" href="{{ download_url }}">Download original file</a></p>
+{% if paragraphs %}<section><h2>Word document</h2>{% for style,text in paragraphs %}<p class="{{ style|slugify }}">{{ text }}</p>{% endfor %}{% for table in tables %}<table>{% for row in table %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% endfor %}</table>{% endfor %}</section>
+{% elif slides != None %}<section><h2>Slides</h2>{% for slide in slides %}<article><h3>Slide {{ forloop.counter }}</h3>{% for text in slide %}<p>{{ text }}</p>{% empty %}<p>No slide text available. Download the original presentation to view its layout.</p>{% endfor %}</article>{% empty %}<p>This presentation has no slides.</p>{% endfor %}</section>
+{% else %}<section><h2>Preview unavailable</h2><p>Download the original file to open it in a compatible application.</p></section>{% endif %}
+{% endblock %}

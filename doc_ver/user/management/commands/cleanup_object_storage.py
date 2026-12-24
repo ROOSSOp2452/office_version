@@ -10,11 +10,11 @@ from user.models import Account, Organization, GraphObject, PendingObjectDeletio
 from user.object_store import delete_pending
 
 
-MANAGED_KEY = re.compile(r"^(users|organizations)/[^/]+/[0-9]+/(repositories/[0-9a-f-]{36}/objects|assets/(picture|logo)|uploads)/[0-9a-f]{32}/[0-9a-f]{64}$")
+MANAGED_KEY = re.compile(r"^(users|organizations)/[0-9]+/(repositories/[0-9a-f-]{36}/objects|assets/(picture|logo)|uploads)/[0-9a-f]{64}$")
 
 
 class Command(BaseCommand):
-    help = "Preview/retry deletion jobs and expired drafts; optionally find old, unreferenced B2 object versions."
+    help = "Preview/retry deletion jobs and expired drafts; optionally find old, unreferenced bucket objects."
 
     def add_arguments(self, parser):
         parser.add_argument("--apply", action="store_true")
@@ -33,14 +33,14 @@ class Command(BaseCommand):
                 delete_pending(pk)
         if options["orphans"]:
             if not settings.OBJECT_STORAGE_PRIMARY:
-                raise CommandError("Orphan reconciliation requires primary B2 storage.")
+                raise CommandError("Orphan reconciliation requires configured primary object storage.")
             alias = settings.GRAPH_STORAGE_ALIAS
             backend = storages[alias]
             before = timezone.now() - timedelta(hours=options["min_age_hours"])
             count = 0
             for prefix in ("users/", "organizations/"):
                 for key, reference, modified in backend.versions(prefix):
-                    if modified >= before or not MANAGED_KEY.fullmatch(key):
+                    if not modified or modified >= before or not MANAGED_KEY.fullmatch(key):
                         continue
                     # Check live DB references per candidate, not a stale startup snapshot.
                     if (GraphObject.objects.filter(storage_alias=alias, storage_name=reference).exists()

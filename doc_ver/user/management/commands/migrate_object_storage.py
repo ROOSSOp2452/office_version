@@ -15,32 +15,49 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         if not settings.OBJECT_STORAGE_PRIMARY:
-            raise CommandError("Configure DOCVER_STORAGE_BACKEND=b2 before migration.")
+            raise CommandError("Configure STORAGE_BACKEND=huggingface before migration.")
         repos = ManagedRepository.objects.order_by("pk")
+        failed = []
         if options["repository"]:
             repos = repos.filter(pk=options["repository"])
         for pk in repos.values_list("pk", flat=True).iterator():
             self.stdout.write(f"Repository {pk}: {'migrating' if options['apply'] else 'would migrate'} documents and history")
             if not options["apply"]:
                 continue
-            with transaction.atomic():
-                repo = repositories.lock_owner(ManagedRepository.objects.get(pk=pk))
-                for version in Version.objects.filter(file__repository=repo).select_related("file", "blob").iterator():
-                    blob = object_store.persist(repo, version.content_hash, version.content)
-                    Version.objects.filter(pk=version.pk).update(blob=blob, data=b"")
-                for obj in GraphObject.objects.filter(repository=repo).iterator():
-                    object_store.persist(repo, obj.digest, object_store.read(obj))
-                graph.reconcile(repo)
-                object_store.rehome_repository(repo)
+            try:
+                with transaction.atomic():
+                    repo = repositories.lock_owner(ManagedRepository.objects.get(pk=pk))
+                    target_prefix = object_store.repository_prefix(repo) + "/objects/"
+                    for obj in GraphObject.objects.filter(repository=repo).iterator():
+                        if (obj.storage_alias == settings.GRAPH_STORAGE_ALIAS and obj.storage_name
+                                and obj.storage_name.startswith(target_prefix)):
+                            object_store.read(obj)
+                            continue
+                        data = object_store.read(obj)
+                        descriptor = object_store.store_bytes(object_store.repository_prefix(repo) + "/objects", data)
+                        GraphObject.objects.filter(pk=obj.pk).update(**descriptor, data=b"")
+                    for version in Version.objects.filter(file__repository=repo, blob__isnull=True).select_related("file").iterator():
+                        blob = object_store.persist(repo, version.content_hash, bytes(version.data))
+                        Version.objects.filter(pk=version.pk).update(blob=blob, data=b"")
+                    graph.reconcile(repo)
+            except Exception:
+                ids = list(GraphObject.objects.filter(repository_id=pk).exclude(storage_alias=settings.GRAPH_STORAGE_ALIAS)
+                           .values_list("pk", flat=True))
+                failed.extend(f"repository {pk}/object {object_id}" for object_id in ids)
+                self.stderr.write(f"Repository {pk}: migration failed; existing references were retained.")
         if not options["repository"]:
             for model, field in ((Account, "picture"), (Organization, "logo")):
                 for owner in model.objects.all().iterator():
                     if getattr(owner, field) or getattr(owner, field + "_storage"):
                         self.stdout.write(f"{model.__name__} {owner.pk}: {field}")
                         if options["apply"]:
-                            descriptor = getattr(owner, field + "_storage")
-                            if descriptor and descriptor["storage_alias"] == settings.GRAPH_STORAGE_ALIAS:
-                                object_store.read_image(owner, field)
-                            else:
-                                object_store.save_image(owner, field, object_store.read_image(owner, field))
-        self.stdout.write("Migration complete." if options["apply"] else "Preview only. Use --apply after backing up the database and existing storage.")
+                            data = object_store.read_image(owner, field)
+                            descriptor = object_store.store_bytes(
+                                object_store.owner_prefix(owner) + "/assets/" + field, data
+                            )
+                            setattr(owner, field, b"")
+                            setattr(owner, field + "_storage", descriptor)
+                            owner.save(update_fields=[field, field + "_storage"])
+        if failed:
+            raise CommandError("Migration incomplete; affected references: " + ", ".join(failed))
+        self.stdout.write("Migration complete. Source objects were retained." if options["apply"] else "Preview only. Use --apply after backing up the database and existing storage.")

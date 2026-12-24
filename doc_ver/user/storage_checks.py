@@ -11,6 +11,6 @@ def check_primary_storage(app_configs, **kwargs):
         storages[settings.GRAPH_STORAGE_ALIAS]
     except Exception:
         return [Error("Primary storage configuration is incomplete or invalid.",
-                      hint="Set B2_BUCKET_NAME, B2_ENDPOINT_URL, B2_APPLICATION_KEY_ID and B2_APPLICATION_KEY in the private server environment.",
+                      hint="Set HF_BUCKET_ID and HF_TOKEN in the private server environment.",
                       id="user.E001")]
     return []

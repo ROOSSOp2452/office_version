@@ -32,6 +32,19 @@ class ExcelWebTests(TestCase):
         self.assertNotContains(response, "<script>alert(1)</script>")
         self.assertEqual(len(response.context["excel"]["changes"]), 2)
 
+    def test_current_file_explorer_and_version_preview_download_actual_workbook(self):
+        listing = self.client.get(reverse("repository", args=[self.repo.pk]))
+        self.assertContains(listing, "Preview")
+        self.assertContains(listing, "Download")
+        preview = self.client.get(reverse("version_action", args=[self.repo.pk, self.first.pk, "preview"]))
+        self.assertEqual(preview.status_code, 200)
+        self.assertContains(preview, 'id="excel-viewer"')
+        download = self.client.get(reverse("version_action", args=[self.repo.pk, self.first.pk, "download"]))
+        self.assertEqual(download.status_code, 200)
+        self.assertEqual(download["Content-Type"], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        book = load_workbook(BytesIO(b"".join(download.streaming_content)))
+        self.assertEqual(book.active["A1"].value, 1)
+
     def test_upload_review_commits_only_selected_cells(self):
         response = self.client.post(reverse("upload", args=[self.repo.pk]), dict(document=SimpleUploadedFile("Budget.xlsx", workbook(10, 20)), message="Partial"))
         self.assertEqual(response.status_code, 200)

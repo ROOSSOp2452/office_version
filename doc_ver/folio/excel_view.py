@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTableView,
 from openpyxl.utils import get_column_letter, range_boundaries, coordinate_to_tuple
 from .excel import preview
 
-COLORS = {"Added": "#165d3c", "Deleted": "#7c2934", "Modified": "#735015",
+COLORS = {"Added": "#165d3c", "Deleted": "#9b1f2e", "Modified": "#735015",
           "Moved": "#354d70", "Cell formatting": "#204f80", "Conflict": "#633863"}
 EDGES = {"Added": "#5ce3a0", "Deleted": "#ff8491", "Modified": "#ffcb61",
          "Moved": "#a4bcec", "Cell formatting": "#78baff", "Conflict": "#eea0ee"}

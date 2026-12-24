@@ -45,7 +45,7 @@ class ObjectStorageTests(TestCase):
         self.assertEqual(version.content, content)
         blob = GraphObject.objects.get()
         self.assertEqual(bytes(blob.data), b"")
-        self.assertTrue(blob.storage_name.startswith(f"users/john_doe/{self.owner.pk}/repositories/"))
+        self.assertTrue(blob.storage_name.startswith(f"users/{self.owner.pk}/repositories/"))
         rows = self.client.get(self.url).json()["files"]
         self.assertEqual(rows[0]["checksum"], sha256(content).hexdigest())
         self.assertEqual(rows[0]["uploaded_by"], self.owner.pk)
@@ -115,9 +115,10 @@ class ObjectStorageTests(TestCase):
             self.owner.username = "renamed"
             self.owner.save()
         version.refresh_from_db()
-        self.assertTrue(version.blob.storage_name.startswith(f"users/renamed/{self.owner.pk}/"))
+        self.assertTrue(version.blob.storage_name.startswith(f"users/{self.owner.pk}/"))
         self.assertEqual(version.content, content)
-        self.assertFalse(storages["b2"].exists(name))
+        self.assertTrue(storages["b2"].exists(name))
+        self.assertEqual(version.blob.storage_name, name)
 
     def test_images_and_repository_deletion_cleanup(self):
         from PIL import Image
@@ -182,7 +183,7 @@ class ObjectStorageTests(TestCase):
         self.repo.refresh_from_db()
         self.assertEqual(self.repo.owner_id, self.other.pk)
         blob = GraphObject.objects.get()
-        self.assertTrue(blob.storage_name.startswith(f"users/jane_smith/{self.other.pk}/"))
+        self.assertTrue(blob.storage_name.startswith(f"users/{self.other.pk}/"))
         self.assertEqual(object_store.read(blob), content)
         self.assertFalse(storages["b2"].exists(old_name))
         self.assertEqual(self.client.get(self.url).status_code, 404)

@@ -109,6 +109,8 @@ def detail(request, pk, storage_only=False):
     for file in rows:
         file.versions += len(revisions.get(file.file_path, {}))
         file.usage = service.usage(file.size + extra.get(file.file_path,0), settings.DOCUMENT_BYTES)
+        file.head = Version.objects.filter(file=file).select_related("author").order_by("-pk").first()
+        file.current_size = file.head.size if file.head else 0
     tracked = {file.file_path for file in rows}
     branch_storage = [(path, service.usage(size, settings.DOCUMENT_BYTES))
                       for path, size in sorted(extra.items()) if path not in tracked]
@@ -197,22 +199,58 @@ def history(request, pk, file_id):
 
 
 def download_response(version):
-    return FileResponse(BytesIO(bytes(version.content)), as_attachment=True, filename=version.file.file_name.rsplit('/', 1)[-1],
-                        content_type="application/octet-stream")
+    name = version.file.file_name.rsplit('/', 1)[-1]
+    content_type = {
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ".xlsm": "application/vnd.ms-excel.sheet.macroEnabled.12",
+        ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ".pdf": "application/pdf",
+    }.get("." + name.rsplit(".", 1)[-1].lower(), "application/octet-stream") if "." in name else "application/octet-stream"
+    return FileResponse(BytesIO(bytes(version.content)), as_attachment=True, filename=name,
+                        content_type=content_type)
 
 
 @login_required
 @never_cache
 @require_http_methods(["GET", "POST"])
 def version_action(request, pk, version_id, action):
-    if action not in ("download", "changes", "restore", "restore-selected", "approve", "delete", "merge"):
+    if action not in ("download", "preview", "changes", "restore", "restore-selected", "approve", "delete", "merge"):
         raise Http404
-    read = action in ("download", "changes")
+    read = action in ("download", "preview", "changes")
     repo = service.access(request.user, pk, "read" if read else "maintain" if action == "delete" else "write")
     version = get_object_or_404(service.repo_versions(repo), pk=version_id)
     file_id = version.file_id
     if action == "download":
         return download_response(version)
+    if action == "preview":
+        data = version.content
+        name = version.file.file_name
+        extension = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        context = {"repo": repo, "version": version, "filename": name, "title": "Preview: " + name,
+                   "download_url": reverse("version_action", args=[pk, version.pk, "download"])}
+        if extension in ("xlsx", "xlsm"):
+            from folio import excel
+            return render(request, "dashboard/excel.html", dict(
+                repo=repo, title="Preview: " + name,
+                excel=dict(before=excel.preview(None), after=excel.preview(data), changes=[]),
+                preview_download=context["download_url"]))
+        if extension == "docx":
+            from docx import Document
+            document = Document(BytesIO(data))
+            context["paragraphs"] = [(paragraph.style.name, paragraph.text) for paragraph in document.paragraphs if paragraph.text]
+            context["tables"] = [[[cell.text for cell in row.cells] for row in table.rows]
+                                  for table in document.tables]
+            return render(request, "dashboard/office_preview.html", context)
+        if extension == "pptx":
+            from pptx import Presentation
+            deck = Presentation(BytesIO(data))
+            context["slides"] = [
+                [shape.text for shape in slide.shapes if getattr(shape, "has_text_frame", False) and shape.text.strip()]
+                for slide in deck.slides
+            ]
+            return render(request, "dashboard/office_preview.html", context)
+        return render(request, "dashboard/office_preview.html", context)
     if action == "changes":
         previous = Version.objects.filter(file_id=file_id, pk__lt=version_id).order_by("-pk").first()
         before = previous.content if previous else None

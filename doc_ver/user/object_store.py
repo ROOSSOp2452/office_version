@@ -10,17 +10,15 @@ from django.db import transaction
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
 from .models import GraphObject, PendingObjectDeletion
-from urllib.parse import quote
 
 log = logging.getLogger(__name__)
 
 
 def owner_prefix(owner):
     from .models import Organization
-    group, name = ("organizations", owner.slug) if isinstance(owner, Organization) else ("users", owner.username)
-    # The numeric ID isolates deleted/re-created usernames. Path components are encoded.
-    component = quote(name, safe="") if name not in (".", "..") else name.replace(".", "%2E")
-    return f"{group}/{component}/{owner.pk}"
+    # Stable database IDs keep authorization paths valid after username or slug changes.
+    group = "organizations" if isinstance(owner, Organization) else "users"
+    return f"{group}/{owner.pk}"
 
 
 def repository_prefix(repo):
@@ -35,7 +33,7 @@ def queue_delete(alias, name):
 def store_bytes(prefix, data):
     alias = settings.GRAPH_STORAGE_ALIAS
     digest = sha256(data).hexdigest()
-    name = storages[alias].save(f"{prefix}/{uuid4().hex}/{digest}", ContentFile(bytes(data)))
+    name = storages[alias].save(f"{prefix}/{digest}", ContentFile(bytes(data)))
     descriptor = dict(storage_alias=alias, storage_name=name, size=len(data), digest=digest)
     # Verify before publishing any metadata reference or clearing legacy bytes.
     from types import SimpleNamespace

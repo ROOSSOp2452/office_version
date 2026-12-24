@@ -206,11 +206,35 @@ if os.getenv("FOLIO_GRAPH_STORAGE_DIR"):
                               "OPTIONS": {"location": os.environ["FOLIO_GRAPH_STORAGE_DIR"]}},
     }
 
-# B2 is the primary server object store. The environment variable remains as a
-# migration switch for explicitly configured legacy deployments; the default is
-# B2 so an omitted setting can never silently route uploads into the database.
-OBJECT_STORAGE_PRIMARY = os.getenv("DOCVER_STORAGE_BACKEND", "b2").strip().lower() == "b2"
-if OBJECT_STORAGE_PRIMARY:
+# Hugging Face Buckets are the primary object store. The legacy variable remains
+# readable during deployment rollout; omitted configuration never stores new
+# production objects in the database.
+STORAGE_BACKEND = os.getenv("STORAGE_BACKEND", os.getenv("DOCVER_STORAGE_BACKEND", "huggingface")).strip().lower()
+OBJECT_STORAGE_PRIMARY = STORAGE_BACKEND in ("huggingface", "b2")
+if STORAGE_BACKEND == "huggingface":
+    STORAGES = globals().get("STORAGES", {
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    })
+    GRAPH_STORAGE_ALIAS = "huggingface"
+    STORAGES[GRAPH_STORAGE_ALIAS] = {
+        "BACKEND": "user.hf_storage.HuggingFaceBucketStorage",
+        "OPTIONS": {"bucket_id": os.getenv("HF_BUCKET_ID", ""), "token": os.getenv("HF_TOKEN", "")},
+    }
+    MIDDLEWARE.append("user.hf_storage.StorageErrorMiddleware")
+    # During migration, keep the old adapter available only when legacy
+    # credentials are present so historical references remain readable.
+    if all(os.getenv(key) for key in ("B2_BUCKET_NAME", "B2_ENDPOINT_URL", "B2_APPLICATION_KEY_ID", "B2_APPLICATION_KEY")):
+        STORAGES["b2"] = {
+            "BACKEND": "user.b2_storage.B2Storage",
+            "OPTIONS": {
+                "bucket_name": os.getenv("B2_BUCKET_NAME", ""),
+                "endpoint_url": os.getenv("B2_ENDPOINT_URL", ""),
+                "access_key_id": os.getenv("B2_APPLICATION_KEY_ID", ""),
+                "secret_access_key": os.getenv("B2_APPLICATION_KEY", ""),
+            },
+        }
+elif STORAGE_BACKEND == "b2":
     STORAGES = globals().get("STORAGES", {
         "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
         "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
@@ -225,7 +249,13 @@ if OBJECT_STORAGE_PRIMARY:
             "secret_access_key": os.getenv("B2_APPLICATION_KEY", ""),
         },
     }
-MIDDLEWARE.append("user.b2_storage.StorageErrorMiddleware")
+    MIDDLEWARE.append("user.b2_storage.StorageErrorMiddleware")
+elif STORAGE_BACKEND not in ("", "database"):
+    raise ValueError("STORAGE_BACKEND must be huggingface, b2 or database.")
+if STORAGE_BACKEND != "b2":
+    # Handles errors from explicitly configured legacy aliases during migration
+    # and keeps existing test/deployment aliases covered.
+    MIDDLEWARE.append("user.b2_storage.StorageErrorMiddleware")
 
 # Defaults copied to new organizations; existing quotas remain administrator configurable.
 ORGANIZATION_REPOSITORY_LIMIT = int(os.getenv("FOLIO_ORG_REPOSITORY_LIMIT", "100"))
