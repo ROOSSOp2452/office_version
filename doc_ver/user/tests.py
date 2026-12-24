@@ -96,11 +96,21 @@ class ModuleTests(TestCase):
     def test_public_read_and_authenticated_clone(self):
         guest = Client()
         url = self.route("repository", self.repo.pk)
-        self.assertEqual(guest.get(url).status_code, 404)
+        anonymous = guest.get(url)
+        self.assertEqual(anonymous.status_code, 302)
+        self.assertTrue(anonymous["Location"].startswith("/login/?next="))
+        self.assertIn(self.route("repository", self.repo.pk), anonymous["Location"])
         self.repo.public = True
         self.repo.save()
-        self.assertEqual(guest.get(url).status_code, 200)
-        self.assertContains(guest.get("/repositories/"), "Reports")
+        # Browser repository pages intentionally require sign-in even for public repos.
+        self.assertEqual(guest.get(url).status_code, 302)
+        self.assertEqual(self.client.get(url).status_code, 200)
+        stranger = Account.objects.create_user("stranger", "stranger@example.org", PASSWORD, mobile="+919999999993")
+        private = save_repository(stranger, {"name": "SecretMetadata", "description": "Private details", "public": False})
+        denied = self.client.get(self.route("repository", private.pk))
+        self.assertEqual(denied.status_code, 404)
+        self.assertNotContains(denied, "SecretMetadata", status_code=404)
+        self.assertNotContains(denied, "Private details", status_code=404)
         self.assertEqual(guest.get(self.route("clone", self.repo.pk)).status_code, 302)
         self.assertEqual(guest.post(self.route("upload", self.repo.pk)).status_code, 302)
 
@@ -244,18 +254,29 @@ class ModuleTests(TestCase):
         self.owner.refresh_from_db()
         self.assertEqual(self.owner.mobile, "+919999988888")
 
-    def test_xlsx_and_pptx_round_trip(self):
-        from .packages import FORMATS
-        for ext in (".xlsx", ".pptx"):
-            main, kind, tag, schema = FORMATS[ext]
-            stream = BytesIO()
-            with ZipFile(stream, "w") as package:
-                package.writestr("[Content_Types].xml", f'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/{main}" ContentType="application/vnd.openxmlformats-officedocument.{kind}.main+xml"/></Types>')
-                package.writestr("_rels/.rels", f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="{main}"/></Relationships>')
-                package.writestr(main, f'<{tag} xmlns="http://schemas.openxmlformats.org/{schema}/2006/main"/>')
-            version = commit(self.owner, self.repo.pk, "Review"+ext, stream.getvalue(), "Original")
-            download = self.client.get(self.route("version_action", self.repo.pk, version.pk, "download"))
-            self.assertEqual(b"".join(download.streaming_content), stream.getvalue())
+    def test_all_office_formats_round_trip_exact_bytes(self):
+        fixtures = {
+            ".docx": ("custom/word-main.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml", "document", "wordprocessingml"),
+            ".xlsx": ("custom/sheet-main.xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml", "workbook", "spreadsheetml"),
+            ".xlsm": ("custom/macro-main.xml", "application/vnd.ms-excel.sheet.macroEnabled.main+xml", "workbook", "spreadsheetml"),
+            ".pptx": ("custom/slides-main.xml", "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml", "presentation", "presentationml"),
+        }
+        for ext, (main, content_type, tag, schema) in fixtures.items():
+            with self.subTest(ext=ext):
+                namespace = f"http://schemas.openxmlformats.org/{schema}/2006/main"
+                stream = BytesIO()
+                with ZipFile(stream, "w") as package:
+                    macro_type = '<Default Extension="bin" ContentType="application/vnd.ms-office.vbaProject"/>' if ext == ".xlsm" else ""
+                    package.writestr("[Content_Types].xml", f'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">{macro_type}<Override PartName="/{main}" ContentType="{content_type}"/></Types>')
+                    package.writestr("_rels/.rels", f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="{main}"/></Relationships>')
+                    package.writestr(main, f'<{tag} xmlns="{namespace}"/>')
+                    if ext == ".xlsm":
+                        package.writestr("xl/vbaProject.bin", b"\x00VBA macro payload\x00")
+                original = stream.getvalue()
+                version = commit(self.owner, self.repo.pk, "Review"+ext, original, "Original")
+                self.assertEqual(bytes(version.data), original)
+                download = self.client.get(self.route("version_action", self.repo.pk, version.pk, "download"))
+                self.assertEqual(b"".join(download.streaming_content), original)
 
     def test_pages_versions_and_conflicting_push(self):
         first = commit(self.owner, self.repo.pk, "Memo.docx", self.data, "First")

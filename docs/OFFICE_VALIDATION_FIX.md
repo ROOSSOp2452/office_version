@@ -25,9 +25,24 @@ These settings can be supplied as Django environment variables:
 
 The existing `DOCUMENT_BYTES` logical document limit still applies. These limits preserve ZIP bomb, traversal, duplicate entry, CRC, XML entity and unsafe relationship protections.
 
-## Verification and deployment
+## Final regression fixes and verification
 
-Automated fixtures cover DOCX, XLSX, XLSM, PPTX, Unicode nested paths, nonstandard main-part paths, Strict namespaces, invalid archives and entry limits. The local test command could not start because the current Python environment is missing `djangorestframework` (`ModuleNotFoundError: rest_framework`). No test result is claimed beyond that startup failure. No database model or migration changes are included. The fix is server-side; Windows and Linux desktop installers do not need rebuilding.
+The existing Office round-trip test was decoupled from the validator's `FORMATS` internals. It now builds independent OPC fixtures with nonstandard document part names for DOCX, XLSX, XLSM, and PPTX, then checks exact bytes in the saved version and downloaded response. Package tests are discovered by Django's default runner and cover all four extensions, Strict OOXML, Unicode nested paths, invalid ZIP, compressed/uncompressed/per-entry/count limits, and invalid relationships/content types. Unsafe root relationship targets now receive `INVALID_OFFICE_RELATIONSHIP`.
+
+Repository detail pages use `login_required` and intentionally redirect anonymous browser requests to `/login/?next=<requested path>`, including for public repositories. Authenticated users can view public repositories; unauthorized requests to private repositories return 404 without repository metadata. The tests also retain authenticated desktop clone/push/pull coverage. No authentication policy was weakened.
+
+Verification used the project Windows `.venv` with both `STORAGE_BACKEND=database` and `DOCVER_STORAGE_BACKEND=database`:
+
+| Command | Result |
+| --- | --- |
+| `python manage.py test user.tests user.test_graph --verbosity 2` | 27 passed |
+| `python manage.py test user.test_packages user.tests.ModuleTests.test_all_office_formats_round_trip_exact_bytes --verbosity 2` | 9 passed, including XLSM macro payload preservation |
+| `python manage.py test --verbosity 2` | 146 passed, 3 skipped |
+| `python manage.py check` | Passed, no issues |
+| `python manage.py makemigrations --check --dry-run` | Passed, no changes detected |
+| `git diff --check` | Passed |
+
+The three full-suite skips require file-backed SQLite for production lock semantics. No database model or migration changes are included. The fix is server-side; Windows and Linux desktop installers do not need rebuilding. Live Hugging Face integration and native desktop workflows were not performed.
 
 On the production host, after deploying the source and setting any desired limit variables in `/opt/docver/config/web.env`:
 

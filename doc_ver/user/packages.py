@@ -93,7 +93,10 @@ def _validate_zip(name, data):
             roots = [rel for rel in rels if rel.get("Type") in OFFICE_REL]
             if len(roots) != 1 or roots[0].get("TargetMode", "Internal").lower() != "internal":
                 raise ValidationError("INVALID_OFFICE_RELATIONSHIP: Package must contain one internal Office document relationship.")
-            main = _part_target(roots[0].get("Target", ""))
+            try:
+                main = _part_target(roots[0].get("Target", ""))
+            except ValueError:
+                raise ValidationError("INVALID_OFFICE_RELATIONSHIP: Office document relationship has an unsafe target.") from None
             if main not in names:
                 raise ValidationError("INVALID_OFFICE_RELATIONSHIP: Office document relationship points to a missing part.")
             expected_type, root_name, schema = FORMATS[ext]
