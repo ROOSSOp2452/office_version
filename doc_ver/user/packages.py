@@ -1,6 +1,8 @@
+"""Safe validation and inspection of OPC based Office documents."""
 from hashlib import sha256
 from io import BytesIO
-from pathlib import Path
+from pathlib import PurePosixPath
+from urllib.parse import unquote, urlsplit
 from zipfile import BadZipFile, ZipFile
 from zlib import error as ZlibError
 
@@ -10,61 +12,116 @@ from lxml import etree
 
 from folio.office_names import safe_document_name, safe_folder
 
-FORMATS = {
-    ".docx": ("word/document.xml", "wordprocessingml.document", "document", "wordprocessingml"),
-    ".xlsx": ("xl/workbook.xml", "spreadsheetml.sheet", "workbook", "spreadsheetml"),
-    ".xlsm": ("xl/workbook.xml", "ms-excel.sheet.macroEnabled", "workbook", "spreadsheetml"),
-    ".pptx": ("ppt/presentation.xml", "presentationml.presentation", "presentation", "presentationml"),
+CT_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
+REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+OFFICE_REL = {
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument",
+    "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument",
 }
+FORMATS = {
+    ".docx": ("application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml", "document", "wordprocessingml"),
+    ".xlsx": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml", "workbook", "spreadsheetml"),
+    ".xlsm": ("application/vnd.ms-excel.sheet.macroEnabled.main+xml", "workbook", "spreadsheetml"),
+    ".pptx": ("application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml", "presentation", "presentationml"),
+}
+DEFAULT_PACKAGE_BYTES = 10 * 1024**2
+DEFAULT_UNCOMPRESSED_BYTES = 64 * 1024**2
+DEFAULT_ENTRY_COUNT = 4096
+DEFAULT_ENTRY_BYTES = 32 * 1024**2
+
+
+def _limit(setting, env_name, default):
+    return max(1, int(getattr(settings, setting, default)))
 
 
 def xml(data):
-    node = etree.fromstring(data, parser=etree.XMLParser(resolve_entities=False, no_network=True))
+    node = etree.fromstring(data, parser=etree.XMLParser(resolve_entities=False, no_network=True,
+                                                           load_dtd=False, huge_tree=False))
     if node.getroottree().docinfo.doctype:
-        raise ValueError("Unexpected document type")
+        raise ValueError("XML document types are not allowed")
     return node
+
+
+def _part_target(target):
+    """Resolve an internal OPC relationship URI to a canonical ZIP part name."""
+    if not target or "\\" in target:
+        raise ValueError("Unsafe relationship target")
+    parsed = urlsplit(target)
+    if parsed.scheme or parsed.netloc or parsed.query or parsed.fragment:
+        raise ValueError("Relationship target is not a package part")
+    raw = unquote(parsed.path)
+    if not raw or "\x00" in raw or any(seg in (".", "..") for seg in raw.split("/")):
+        raise ValueError("Unsafe relationship target")
+    return raw.lstrip("/")
+
+
+def _validate_zip(name, data):
+    ext = PurePosixPath(name).suffix.lower()
+    if ext not in FORMATS:
+        raise ValidationError("UNSUPPORTED_OFFICE_FORMAT: Choose a DOCX, XLSX, XLSM or PPTX document.")
+    max_compressed = _limit("OFFICE_PACKAGE_MAX_COMPRESSED_BYTES", "OFFICE_PACKAGE_MAX_COMPRESSED_BYTES", DEFAULT_PACKAGE_BYTES)
+    if len(data) > max_compressed:
+        raise ValidationError("PACKAGE_SIZE_EXCEEDED: Compressed Office document exceeds the configured limit.")
+    try:
+        with ZipFile(BytesIO(data)) as package:
+            entries = package.infolist()
+            names = [entry.filename for entry in entries]
+            if len(entries) > _limit("OFFICE_PACKAGE_MAX_ENTRIES", "OFFICE_PACKAGE_MAX_ENTRIES", DEFAULT_ENTRY_COUNT):
+                raise ValidationError("PACKAGE_ENTRY_LIMIT_EXCEEDED: Office package contains too many ZIP entries.")
+            if len(set(names)) != len(names):
+                raise ValidationError("INVALID_OFFICE_PACKAGE: Office package contains duplicate ZIP entries.")
+            max_entry = _limit("OFFICE_PACKAGE_MAX_ENTRY_BYTES", "OFFICE_PACKAGE_MAX_ENTRY_BYTES", DEFAULT_ENTRY_BYTES)
+            max_total = _limit("OFFICE_PACKAGE_MAX_UNCOMPRESSED_BYTES", "OFFICE_PACKAGE_MAX_UNCOMPRESSED_BYTES", DEFAULT_UNCOMPRESSED_BYTES)
+            total = 0
+            for entry in entries:
+                part = entry.filename
+                if "\\" in part or part.startswith("/") or any(p in (".", "..") for p in part.split("/")):
+                    raise ValidationError("INVALID_OFFICE_PACKAGE: Office package contains an unsafe ZIP path.")
+                if entry.file_size > max_entry:
+                    raise ValidationError("PACKAGE_SIZE_EXCEEDED: An Office package part exceeds the configured limit.")
+                total += entry.file_size
+                if total > max_total:
+                    raise ValidationError("PACKAGE_SIZE_EXCEEDED: Expanded Office package exceeds the configured limit.")
+            if package.testzip():
+                raise ValidationError("INVALID_OFFICE_PACKAGE: ZIP checksum validation failed.")
+            types = xml(package.read("[Content_Types].xml"))
+            if types.tag != f"{{{CT_NS}}}Types":
+                raise ValidationError("INVALID_CONTENT_TYPE: Missing OPC content type declarations.")
+            rels = xml(package.read("_rels/.rels"))
+            if rels.tag != f"{{{REL_NS}}}Relationships":
+                raise ValidationError("INVALID_OFFICE_RELATIONSHIP: Invalid package relationships document.")
+            roots = [rel for rel in rels if rel.get("Type") in OFFICE_REL]
+            if len(roots) != 1 or roots[0].get("TargetMode", "Internal").lower() != "internal":
+                raise ValidationError("INVALID_OFFICE_RELATIONSHIP: Package must contain one internal Office document relationship.")
+            main = _part_target(roots[0].get("Target", ""))
+            if main not in names:
+                raise ValidationError("INVALID_OFFICE_RELATIONSHIP: Office document relationship points to a missing part.")
+            expected_type, root_name, schema = FORMATS[ext]
+            part_name = "/" + main
+            declared = [item.get("ContentType") for item in types
+                        if (item.tag == f"{{{CT_NS}}}Override" and item.get("PartName") == part_name)]
+            if len(declared) != 1 or declared[0] != expected_type:
+                raise ValidationError("INVALID_CONTENT_TYPE: Main document part does not match the file extension.")
+            root = xml(package.read(main))
+            qname = etree.QName(root)
+            namespaces = {f"http://schemas.openxmlformats.org/{schema}/2006/main",
+                          f"http://purl.oclc.org/ooxml/{schema}/main"}
+            if qname.localname != root_name or qname.namespace not in namespaces:
+                raise ValidationError("INVALID_DOCUMENT_XML: Main document XML root or namespace is invalid.")
+    except ValidationError:
+        raise
+    except (BadZipFile, RuntimeError, KeyError, ValueError, etree.XMLSyntaxError, ZlibError, OSError, EOFError) as error:
+        code = "ENCRYPTED_DOCUMENT_UNSUPPORTED" if isinstance(error, RuntimeError) and "password" in str(error).lower() else "INVALID_OFFICE_PACKAGE"
+        raise ValidationError(f"{code}: Office package is damaged or incomplete.") from None
 
 
 def validate_package(name, data):
     folder, _, leaf = name.rpartition("/")
     if not safe_folder(folder) or name.startswith("/") or not safe_document_name(leaf):
-        raise ValidationError("Choose a DOCX, XLSX, XLSM or PPTX with a valid filename.")
+        raise ValidationError("INVALID_OFFICE_PACKAGE: Choose an Office document with a valid filename and path.")
     if len(data) > settings.DOCUMENT_BYTES:
-        raise ValidationError("Document storage limit exceeded.")
-    main, kind, root, schema = FORMATS[Path(name).suffix.lower()]
-    try:
-        with ZipFile(BytesIO(data)) as package:
-            entries = package.infolist()
-            names = package.namelist()
-            if (len(entries) > 4096 or len(set(names)) != len(entries) or
-                    sum(part.file_size for part in entries) > 64 * 1024**2 or
-                    any(".." in n.split("/") or "\\" in n or n.startswith("/") for n in names)):
-                raise ValueError()
-            if package.testzip():
-                raise ValueError()
-            types = xml(package.read("[Content_Types].xml"))
-            if types.tag != "{http://schemas.openxmlformats.org/package/2006/content-types}Types":
-                raise ValueError()
-            mime = f"application/vnd.openxmlformats-officedocument.{kind}.main+xml"
-            if Path(name).suffix.lower() == ".xlsm":
-                mime = "application/vnd.ms-excel.sheet.macroEnabled.main+xml"
-            if not any(p.get("PartName") == "/" + main and p.get("ContentType") == mime for p in types):
-                raise ValueError()
-            rels = xml(package.read("_rels/.rels"))
-            if rels.tag != "{http://schemas.openxmlformats.org/package/2006/relationships}Relationships":
-                raise ValueError()
-            office_rel = {"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument",
-                          "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument"}
-            if not any(p.get("Type") in office_rel and
-                       p.get("Target", "").lstrip("/") == main and p.get("TargetMode") != "External" for p in rels):
-                raise ValueError()
-            tag = etree.QName(xml(package.read(main)))
-            if tag.localname != root or tag.namespace not in (
-                    f"http://schemas.openxmlformats.org/{schema}/2006/main",
-                    f"http://purl.oclc.org/ooxml/{schema}/main"):
-                raise ValueError()
-    except (BadZipFile, RuntimeError, KeyError, ValueError, etree.XMLSyntaxError, ZlibError, OSError, EOFError):
-        raise ValidationError("The file is damaged or its contents do not match the Office format.") from None
+        raise ValidationError("PACKAGE_SIZE_EXCEEDED: Document storage limit exceeded.")
+    _validate_zip(name, data)
 
 
 def parts(data):

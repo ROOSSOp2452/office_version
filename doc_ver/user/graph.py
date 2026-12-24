@@ -3,6 +3,7 @@ from collections import defaultdict
 from datetime import datetime
 from hashlib import sha256
 import json
+import logging
 from pathlib import PureWindowsPath
 import re
 
@@ -23,6 +24,8 @@ from .desktop_auth import bearer
 from .forms import RepositoryForm
 from .models import GraphObject, RepositoryGraph, CommitMetadata
 from .packages import validate_package
+
+logger = logging.getLogger("user.office_validation")
 
 
 def add_node(graph, message, files, date, uploader=None):
@@ -216,7 +219,7 @@ def validate_node(key, value, known, objects):
             raise ValueError("Invalid document in commit.")
 
 
-def push(account, repo, graph, body, review=None):
+def push(account, repo, graph, body, review=None, request_id=""):
     from .permissions import check_branch
     check_branch(account, repo, body.get("branch", ""), "merge" if review else "push", review)
     refs, nodes = graph.refs, graph.nodes
@@ -252,7 +255,13 @@ def push(account, repo, graph, body, review=None):
                 data = uploaded.get(digest)
                 if data is None:
                     data = object_store.read(GraphObject.objects.get(repository=repo, digest=digest))
-                validate_package(path, data)
+                try:
+                    validate_package(path, data)
+                except ValidationError as error:
+                    logger.warning("Office package validation failed stage=package_validate exception=%s extension=%s size=%s request_id=%s",
+                                   type(error).__name__, PureWindowsPath(path).suffix.lower(), len(data),
+                                   request_id)
+                    raise
                 validated.add(kind)
         nodes[key] = value
     if head not in nodes:
@@ -368,7 +377,8 @@ def endpoint(request, pk=None):
                 graph.save(update_fields=["refs"])
                 service.record(account, repo, "Updated remote branches")
             else:
-                push(account, repo, graph, payload)
+                request_id = re.sub(r"[^A-Za-z0-9_.:-]", "_", request.headers.get("X-Request-ID", "")[:128])
+                push(account, repo, graph, payload, request_id=request_id)
         digest = request.GET.get("object")
         if digest:
             from django.shortcuts import get_object_or_404
