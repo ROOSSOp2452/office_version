@@ -206,8 +206,10 @@ if os.getenv("FOLIO_GRAPH_STORAGE_DIR"):
                               "OPTIONS": {"location": os.environ["FOLIO_GRAPH_STORAGE_DIR"]}},
     }
 
-# B2 is the production object store. Keep the old alias available while migrating.
-OBJECT_STORAGE_PRIMARY = os.getenv("DOCVER_STORAGE_BACKEND", "database") == "b2"
+# B2 is the primary server object store. The environment variable remains as a
+# migration switch for explicitly configured legacy deployments; the default is
+# B2 so an omitted setting can never silently route uploads into the database.
+OBJECT_STORAGE_PRIMARY = os.getenv("DOCVER_STORAGE_BACKEND", "b2").strip().lower() == "b2"
 if OBJECT_STORAGE_PRIMARY:
     STORAGES = globals().get("STORAGES", {
         "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},

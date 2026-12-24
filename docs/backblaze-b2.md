@@ -1,7 +1,9 @@
 # Backblaze B2 user storage
 
-Doc-Ver uses a **private B2 bucket** for document snapshots, workbook review uploads,
-profile thumbnails and organization logos when `DOCVER_STORAGE_BACKEND=b2`.
+Doc-Ver uses a **private B2 bucket** as its primary server object store for
+document snapshots, workbook review uploads, profile thumbnails and organization
+logos. `DOCVER_STORAGE_BACKEND` defaults to `b2`; the database-backed graph store
+is available only when an operator explicitly selects it for a legacy migration.
 The backend uses Boto3 and B2's S3-compatible API. Neither the browser nor the
 desktop receives B2 credentials, object keys, or signed bucket URLs.
 
@@ -58,7 +60,8 @@ does not invent one. Renaming a logical document path gives it a different path 
 
 ## Configure the private bucket
 
-1. Create a private B2 bucket. Use a bucket-scoped application key with permissions
+1. Create the private B2 bucket named by `B2_BUCKET_NAME` (the example uses
+   `doc-ver`). Use a bucket-scoped application key with permissions
    to read, write, list and delete files and read bucket configuration. The
    configuration helper also needs `listBuckets`. Do not use a master account key.
 2. Put the following values in `/opt/docver/config/web.env`, with file access
@@ -74,7 +77,10 @@ does not invent one. Renaming a logical document path gives it a different path 
    B2_APPLICATION_KEY=your-application-key
    ```
 
-   `B2_BUCKET_NAME` is required by S3; a bucket ID alone is insufficient. To resolve
+   `B2_BUCKET_NAME` is required by S3; a bucket ID alone is insufficient. The
+   example environment keeps the bucket name configured while leaving credentials
+   blank. Production startup and storage checks require the real private server
+   credentials; no database fallback is selected when B2 is unavailable. To resolve
    a supplied bucket ID and verify its privacy, run from the repository root:
 
    ```powershell
