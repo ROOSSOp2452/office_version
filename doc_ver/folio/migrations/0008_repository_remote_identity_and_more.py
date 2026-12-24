@@ -5,19 +5,11 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
 
+    # This migration was generated in parallel with 0008_repository_remote_identity,
+    # which already applies these exact schema changes. Keep the historical name
+    # as a no-op so installations that recorded it retain a valid migration path.
     dependencies = [
-        ('folio', '0007_merge_author_history'),
+        ('folio', '0008_repository_remote_identity'),
     ]
 
-    operations = [
-        migrations.AddField(
-            model_name='repository',
-            name='remote_identity',
-            field=models.JSONField(blank=True, default=dict),
-        ),
-        migrations.AlterField(
-            model_name='repository',
-            name='remote_url',
-            field=models.URLField(blank=True, max_length=2048),
-        ),
-    ]
+    operations = []

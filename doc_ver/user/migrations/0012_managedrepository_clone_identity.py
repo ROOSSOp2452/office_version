@@ -25,29 +25,9 @@ def populate_clone_identity(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("user", "0011_reserve_existing_namespaces"),
+        # 0012_repository_clone_identity contains the same clone_identity
+        # migration and is the canonical path used by later migrations.
+        ("user", "0012_repository_clone_identity"),
     ]
 
-    operations = [
-        migrations.AddField(
-            model_name="managedrepository",
-            name="clone_identity",
-            field=models.UUIDField(
-                null=True,
-                editable=False,
-            ),
-        ),
-        migrations.RunPython(
-            populate_clone_identity,
-            migrations.RunPython.noop,
-        ),
-        migrations.AlterField(
-            model_name="managedrepository",
-            name="clone_identity",
-            field=models.UUIDField(
-                default=uuid.uuid4,
-                editable=False,
-                unique=True,
-            ),
-        ),
-    ]
+    operations = []
