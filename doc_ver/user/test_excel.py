@@ -45,6 +45,18 @@ class ExcelWebTests(TestCase):
         book = load_workbook(BytesIO(b"".join(download.streaming_content)))
         self.assertEqual(book.active["A1"].value, 1)
 
+    def test_repository_pages_require_login_even_when_repository_is_public(self):
+        self.repo.public = True
+        self.repo.save(update_fields=["public"])
+        paths = [reverse("repositories"), reverse("repository", args=[self.repo.pk]),
+                 reverse("storage", args=[self.repo.pk]), reverse("history", args=[self.repo.pk, self.first.file_id])]
+        self.client.logout()
+        for path in paths:
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 302)
+                self.assertTrue(response["Location"].startswith("/login/?next="))
+
     def test_upload_review_commits_only_selected_cells(self):
         response = self.client.post(reverse("upload", args=[self.repo.pk]), dict(document=SimpleUploadedFile("Budget.xlsx", workbook(10, 20)), message="Partial"))
         self.assertEqual(response.status_code, 200)

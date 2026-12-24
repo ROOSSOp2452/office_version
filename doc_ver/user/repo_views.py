@@ -27,6 +27,7 @@ from .views import page
 from .permissions import allows, effective_role, check_branch
 
 
+@login_required
 def listing(request):
     repos = service.visible(request.user).filter(name__icontains=request.GET.get("q", "")[:100])
     scope = request.GET.get("scope")
@@ -97,6 +98,7 @@ def remove(request, pk):
     return redirect("repositories")
 
 
+@login_required
 def detail(request, pk, storage_only=False):
     repo = service.access(request.user, pk)
     from .clone import context as clone_context
@@ -332,6 +334,7 @@ def version_action(request, pk, version_id, action):
     return redirect("history", pk=pk, file_id=file_id)
 
 
+@login_required
 @login_required
 @never_cache
 @require_http_methods(["GET", "POST"])
