@@ -132,7 +132,7 @@ class DesktopActions:
                     finished.set()
             self.run_job(work, lambda r: self.reload_repos(r.pk), 'Cloning repository...')
 
-    def graph_sync(self, action=None, sync_done=None):
+    def graph_sync(self, action=None, sync_done=None, modal=True):
         repo = self.repo
         options = ["Browse repositories", "Clone", "Legacy working copy"]
         if repo:
@@ -193,7 +193,7 @@ class DesktopActions:
             else:
                 QMessageBox.information(self, action, message)
 
-        self.run_job(work, done, action)
+        self.run_job(work, done, action, modal=modal)
 
     def branch_actions(self, action=None, name=None):
         repo = self.repo
@@ -328,9 +328,15 @@ class DesktopActions:
                 return
         self.run_job(work, lambda _: self.reload_repos(repo.pk), action)
 
-    def resolve_merge(self, repo, name, plan):
+    def resolve_merge(self, repo, name, plan, after_merge=None):
         left, right, _, conflicts = plan
         decisions = {}
+
+        def cancel_resolution():
+            if after_merge and hasattr(self, "sync_running"):
+                self.sync_running = False
+                self.update_sync_button()
+
         for path, (ours, theirs) in conflicts.items():
             old = storage.load(ours) if ours else None
             new = storage.load(theirs) if theirs else None
@@ -391,6 +397,7 @@ class DesktopActions:
             buttons.addButton(QDialogButtonBox.StandardButton.Cancel).clicked.connect(dialog.reject)
             layout.addWidget(buttons)
             if not dialog.exec():
+                cancel_resolution()
                 return
             if choice[0] == "Resolve text changes":
 
@@ -419,6 +426,7 @@ class DesktopActions:
                         else None
                     )
                 except InterruptedError:
+                    cancel_resolution()
                     return
                 if merged is None:
                     QMessageBox.information(
@@ -435,16 +443,22 @@ class DesktopActions:
                     filter="Office document (*" + Path(path).suffix + ")",
                 )
                 if not file:
+                    cancel_resolution()
                     return
                 data = Path(file).read_bytes()
                 compare_file(path, None, data)
                 decisions[path] = storage.store(data)
             else:
                 decisions[path] = ours if choice[0] == "Current" else theirs
+        def merged(_):
+            self.reload_repos(repo.pk)
+            if after_merge:
+                after_merge()
+
         self.run_job(
             lambda: branches.merge(repo, name, (left.pk, right.pk), decisions),
-            lambda _: self.reload_repos(repo.pk),
-            "Merging branches...",
+            merged,
+            "Combining changes...",
         )
 
     def publish_to_owner(self, repo):

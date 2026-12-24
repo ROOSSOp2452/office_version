@@ -10,7 +10,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
     QLineEdit, QListWidget, QMainWindow, QMessageBox, QPushButton, QSplitter, QTabWidget,
     QTableView, QVBoxLayout, QWidget, QStackedWidget, QPlainTextEdit, QMenu, QCheckBox, QSizePolicy)
-from .desktop_style import STYLE, ToolbarButton
+from .desktop_style import STYLE, ToolbarButton, error_message, ui_label
 from .diff_table import DiffTable
 
 from .actions import DesktopActions
@@ -345,31 +345,31 @@ class Window(DesktopActions, QMainWindow):
         self.setCentralWidget(base)
         self.setStyleSheet(STYLE)
         file_menu = self.menuBar().addMenu("&File")
-        file_menu.addAction("New workspace…", self.create_repo)
-        file_menu.addAction("Add local workspace…", self.add_repo)
-        file_menu.addAction("Copy online workspace…", self.clone_remote)
+        file_menu.addAction("Create Project…", self.create_repo)
+        file_menu.addAction("Add Project Folder…", self.add_repo)
+        file_menu.addAction("Download Project…", self.clone_remote)
         file_menu.addSeparator()
         file_menu.addAction("Exit", self.close)
         view = self.menuBar().addMenu("&View")
         view.addAction("Changes", lambda: self.tabs.setCurrentIndex(0), "Ctrl+1")
-        view.addAction("History", lambda: self.tabs.setCurrentIndex(1), "Ctrl+2")
+        view.addAction("Version History", lambda: self.tabs.setCurrentIndex(1), "Ctrl+2")
         sidebar_action = view.addAction("Document sidebar")
         sidebar_action.setCheckable(True)
         sidebar_action.setChecked(True)
         sidebar_action.setShortcut("Ctrl+B")
         sidebar_action.toggled.connect(lambda visible: self.tabs.setVisible(visible))
-        repository = self.menuBar().addMenu("&Workspace")
-        repository.addAction("Online sync…", self.graph_sync)
-        self.settings_btn = repository.addAction("Workspace settings…", self.settings)
-        branch = self.menuBar().addMenu("Workspace &Line")
-        self.manage_branches = branch.addAction("Manage lines…", self.branch_actions)
+        repository = self.menuBar().addMenu("&Project")
+        repository.addAction("Cloud options…", self.graph_sync)
+        self.settings_btn = repository.addAction("Project settings…", self.settings)
+        branch = self.menuBar().addMenu("&Working Copy")
+        self.manage_branches = branch.addAction("Manage working copies…", self.branch_actions)
         tools = self.menuBar().addMenu("&Tools")
         from .integration import show_registration
         tools.addAction("Register desktop links...", lambda: show_registration(self))
         tools.addAction("Settings…", self.account_settings)
         tools.addAction("Create account…", lambda: self.account_settings(register=True))
         from .onboarding import show as configure
-        tools.addAction("Commit identity and folders…", lambda: configure(self, force=True))
+        tools.addAction("Author name and project folders…", lambda: configure(self, force=True))
         help_menu = self.menuBar().addMenu("&Help")
         from .updates import show_update_dialog
         help_menu.addAction("Check for updates...", lambda: show_update_dialog(self))
@@ -385,12 +385,12 @@ class Window(DesktopActions, QMainWindow):
         brand.setObjectName("brand")
         brand.setContentsMargins(10, 0, 10, 0)
         top.addWidget(brand)
-        self.repo_button = ToolbarButton("repository", "Current workspace", "Select workspace", True)
+        self.repo_button = ToolbarButton("repository", "Current Project", "Select project", True)
         self.repo_button.setMinimumWidth(180)
         self.repo_menu = QMenu(self)
         self.repo_button.clicked.connect(lambda: self.repo_menu.popup(
             self.repo_button.mapToGlobal(self.repo_button.rect().bottomLeft())))
-        self.branch_button = ToolbarButton("branch", "Current line", "—", True)
+        self.branch_button = ToolbarButton("branch", "Working Copy", "—", True)
         self.branch_button.setMinimumWidth(120)
         self.branch_button.clicked.connect(self.show_branch_menu)
         self.sync_button = ToolbarButton("sync", "Online Workspace", "Publish Workspace")
@@ -415,9 +415,9 @@ class Window(DesktopActions, QMainWindow):
         welcome_layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignCenter)
         for label, slot in (("Sign in through your browser…", self.account_settings),
                             ("Create an account…", lambda: self.account_settings(register=True)),
-                            ("Open an online workspace…", self.clone_remote),
-                            ("Create a new workspace…", self.create_repo),
-                            ("Add an existing workspace…", self.add_repo)):
+                            ("Download a cloud project…", self.clone_remote),
+                            ("Create a project…", self.create_repo),
+                            ("Add a project folder…", self.add_repo)):
             control = button(label, slot)
             control.setFixedWidth(260)
             welcome_layout.addWidget(control, alignment=Qt.AlignmentFlag.AlignCenter)
@@ -446,22 +446,22 @@ class Window(DesktopActions, QMainWindow):
         form.setContentsMargins(10, 10, 10, 10)
         form.setSpacing(6)
         self.message = QLineEdit()
-        self.message.setPlaceholderText("Summary")
+        self.message.setPlaceholderText("Change Summary (required)")
+        self.message.setAccessibleName("Change Summary, required")
         form.addWidget(self.message)
         self.description = QPlainTextEdit()
         self.description.setFixedHeight(72)
-        self.description.setPlaceholderText("Description")
+        self.description.setPlaceholderText("Additional Notes (optional)")
         self.description.hide()
-        description_toggle = QCheckBox("Add description")
+        description_toggle = QCheckBox("Add Additional Notes")
         description_toggle.toggled.connect(self.description.setVisible)
         form.addWidget(description_toggle)
         form.addWidget(self.description)
-        self.upload_commit = QCheckBox("Upload saved version to Online Workspace")
-        self.upload_commit.setChecked(True)
-        self.upload_commit.setToolTip("Save locally, then upload to the Online Workspace so collaborators can open or combine the changes.")
-        self.upload_commit.toggled.connect(self.update_commit_label)
-        form.addWidget(self.upload_commit)
-        self.commit_btn = button("Save Version", self.commit)
+        office_hint = QLabel("Save the document in Word, Excel or PowerPoint first. Save Version records the selected changes in Doc-Ver on this computer.")
+        office_hint.setWordWrap(True)
+        office_hint.setObjectName("caption")
+        form.addWidget(office_hint)
+        self.commit_btn = button(ui_label("commit"), self.commit)
         self.commit_btn.setShortcut("Ctrl+Return")
         self.sync_button.setShortcut("Ctrl+Shift+F")
         self.commit_btn.setObjectName("primary")
@@ -477,7 +477,7 @@ class Window(DesktopActions, QMainWindow):
         parts.addWidget(composer)
         self.tabs.addTab(changes, "Changes")
         self.commit_list = QListWidget()
-        self.tabs.addTab(self.commit_list, "History")
+        self.tabs.addTab(self.commit_list, "Version History")
         self.details = QStackedWidget()
         self.workspace.addWidget(self.details)
         self.workspace.setStretchFactor(1, 1)
@@ -506,7 +506,7 @@ class Window(DesktopActions, QMainWindow):
             box.setMinimumWidth(60)
             bar.addWidget(box, 1)
         bar.addWidget(button("Compare", self.compare))
-        self.revert_btn = button("Undo saved version…", self.revert_commit)
+        self.revert_btn = button(ui_label("revert commit") + "…", self.revert_commit)
         bar.addWidget(self.revert_btn)
         parts.addLayout(bar)
         self.historical = Comparison()
@@ -515,7 +515,7 @@ class Window(DesktopActions, QMainWindow):
         bar.setContentsMargins(8, 6, 8, 6)
         self.versions = QComboBox()
         bar.addWidget(self.versions, 1)
-        bar.addWidget(button("Restore document…", self.restore))
+        bar.addWidget(button("Restore Version…", self.restore))
         parts.addLayout(bar)
         self.details.addWidget(history)
         self.tabs.currentChanged.connect(self.details.setCurrentIndex)
@@ -591,6 +591,8 @@ class Window(DesktopActions, QMainWindow):
         self.sync_failed = False
         self.sync_offline = False
         self.sync_running = False
+        self.sync_due = 0
+        self.sync_error = ""
         self.rows = []
         self.working.display([])
         self.commit_btn.setEnabled(False)
@@ -619,29 +621,32 @@ class Window(DesktopActions, QMainWindow):
     def run_job(self, work, done, label, modal=True):
         if self.future and self.modal:
             return
-        self.menuBar().setEnabled(False)
-        self.centralWidget().setEnabled(False)
+        if modal:
+            self.menuBar().setEnabled(False)
+            self.centralWidget().setEnabled(False)
         self.status.setText(label)
         self.done, self.modal, self.future = done, modal, self.pool.submit(work)
 
     def tick(self):
         if self.future and self.future.done():
             job, self.future = self.future, None
-            self.menuBar().setEnabled(True)
-            self.centralWidget().setEnabled(True)
+            if self.modal:
+                self.menuBar().setEnabled(True)
+                self.centralWidget().setEnabled(True)
             try:
                 outcome = job.result()
                 self.done(outcome)
             except Exception as error:
                 logging.exception("Repository operation failed")
-                self.status.setText(str(error))
+                self.status.setText(error_message(error))
                 if self.sync_running:
                     self.sync_running = False
                     self.sync_failed = True
                     self.sync_offline = isinstance(error, (OSError, TimeoutError, ConnectionError))
+                    self.sync_error = str(error)
                     self.update_sync_button()
                 if self.modal:
-                    QMessageBox.warning(self,"Repository operation",str(error))
+                    QMessageBox.warning(self, "Project operation", error_message(error))
                 self.next_scan = time.monotonic() + 4
         now = time.monotonic()
         if self.dirty.is_set():
@@ -653,6 +658,39 @@ class Window(DesktopActions, QMainWindow):
             # Keep typing and navigation responsive during automatic scans.
             self.future = self.pool.submit(service.scan,self.repo)
             self.done, self.modal = self.scanned, False
+        if self.repo and self.repo.remote_url and not self.future and not self.sync_running:
+            interval = self.prefs.value("sync/interval", 300, type=int)
+            if not self.sync_due or now >= self.sync_due:
+                self.start_background_check(interval)
+
+    def start_background_check(self, interval=None):
+        if not self.repo or not self.repo.remote_url or self.sync_running or self.future:
+            return
+        repo = self.repo
+        server = self.prefs.value("server", default_server())
+        interval = interval or self.prefs.value("sync/interval", 300, type=int)
+        self.sync_due = time.monotonic() + max(30, interval)
+        self.sync_running = True
+        self.sync_button.set_value("Checking for updates...")
+        self.sync_button.setEnabled(False)
+
+        def work():
+            return graph_sync.synchronize(repo, graph_sync.client(
+                repo.remote_url, trusted_server=server, identity=repo.remote_identity), "Fetch")
+
+        self.future = self.pool.submit(work)
+        self.done, self.modal = self.background_check_done, False
+
+    def background_check_done(self, message):
+        import re
+        match = re.search(r"(\d+) ahead, (\d+) behind", message)
+        self.sync_ahead, self.sync_behind = map(int, match.groups()) if match else (0, 0)
+        self.sync_running = False
+        self.sync_failed = self.sync_offline = False
+        self.sync_error = ""
+        from datetime import datetime
+        self.prefs.setValue(f"sync/last-success/{self.repo.pk}", datetime.now().astimezone().strftime("%d %b %Y, %H:%M"))
+        self.update_sync_button()
 
     def scanned(self, rows):
         self.rows = rows
@@ -805,26 +843,19 @@ class Window(DesktopActions, QMainWindow):
 
     def commit(self):
         repo, msg, expected = self.repo, self.message.text(), service.signature(self.rows)
+        if not msg.strip():
+            QMessageBox.information(self, "Change Summary required", "Enter a short summary of the document changes before saving this version.")
+            self.message.setFocus()
+            return
         selected_lines = {path: set(lines) for path, lines in self.working.partial.items()}
         selected = self.selected_paths() | selected_lines.keys()
         description = self.description.toPlainText()
         author_name = self.prefs.value("author_name", "")
         author_email = self.prefs.value("author_email", "")
-        upload = bool(repo and repo.remote_url and self.upload_commit.isChecked())
-        server = self.prefs.value("server", default_server())
-
         def work():
             service.record(repo, msg, expected, selected=selected, description=description,
                            selected_lines=selected_lines, author_name=author_name,
                            author_email=author_email)
-            if upload:
-                try:
-                    remote = graph_sync.client(repo.remote_url, trusted_server=server,
-                                               identity=repo.remote_identity)
-                    graph_sync.synchronize(repo, remote, "Push")
-                except Exception as error:
-                    logging.exception("Commit saved locally but upload failed")
-                    return str(error)
             return None
 
         def finished(error):
@@ -832,43 +863,17 @@ class Window(DesktopActions, QMainWindow):
             self.message.clear()
             self.history()
             self.next_scan = 0
-            if error is not None:
-                self.sync_failed = True
-                self.sync_next = "Push"
-                self.update_sync_button()
-                message = ("Version saved locally, but upload failed. "
-                           "Choose Retry Sync; you do not need to save another version.\n\n" + error)
-                self.status.setText(message)
-                QMessageBox.warning(self, "Document upload failed", message)
-            elif upload:
-                self.sync_failed = False
-                self.sync_ahead = self.sync_behind = 0
-                self.sync_next = "Fetch"
-                from datetime import datetime
-                self.prefs.setValue(f"sync/last-success/{repo.pk}", datetime.now().astimezone().strftime("%d %b %Y, %H:%M"))
-                self.update_sync_button()
-                message = f"Your changes are available in the Online Workspace on {repo.active_branch}."
-                self.status.setText(message)
-                self.statusBar().showMessage(message, 15000)
-            else:
-                message = ("Version saved locally. Use Upload Changes to send it online." if repo.remote_url
-                           else "Version saved locally. Publish this workspace to make it available online.")
-                self.status.setText(message)
-                self.statusBar().showMessage(message, 15000)
+            message = "Version saved on this computer. Upload your changes to make them available to others."
+            self.status.setText(message)
+            self.statusBar().showMessage(message, 15000)
+            self.sync_due = 0
         if repo:
-            self.run_job(work, finished, "Saving version and uploading to Doc-Ver…" if upload else "Saving version…")
-
-    def update_commit_label(self):
-        if self.repo:
-            upload = self.repo.remote_url and self.upload_commit.isChecked()
-            self.commit_btn.setText(("Save and Upload to " if upload else "Save Version to ") + self.repo.active_branch)
+            self.run_job(work, finished, "Saving version on this computer…")
 
     def history(self):
         commits = branches.history(service.current_branch(self.repo).head)
         self.branch_button.set_value(self.repo.active_branch)
         self.update_sync_button()
-        self.upload_commit.setVisible(bool(self.repo.remote_url))
-        self.update_commit_label()
         self.commit_list.blockSignals(True)
         self.commit_list.clear()
         for commit in commits:
@@ -889,11 +894,11 @@ class Window(DesktopActions, QMainWindow):
         if not self.repo:
             label, action = "Check for Updates", "Fetch"
         elif not self.repo.remote_url:
-            label, action = "Publish Workspace", "Publish repository"
+            label, action = "Publish Project", "Publish repository"
         elif self.sync_offline:
-            label, action = "Offline", self.sync_next
+            label, action = "Retry Connection", self.sync_next
         elif self.sync_failed:
-            label, action = "Retry Sync", self.sync_next
+            label, action = "Retry Connection", self.sync_next
         elif self.sync_ahead and self.sync_behind:
             label, action = f"Sync Changes ({self.sync_ahead}↑ {self.sync_behind}↓)", "Sync"
         elif self.sync_ahead:
@@ -904,13 +909,28 @@ class Window(DesktopActions, QMainWindow):
             label, action = "Check for Updates", "Fetch"
         self.sync_next = action
         self.sync_button.set_value(label)
+        self.sync_button.caption.setText("Cloud Project")
+        self.sync_button.set_symbol({"Pull": "download", "Sync": "sync", "Fetch": "refresh"}.get(action, "upload"))
         self.sync_button.setProperty("attention", action in ("Publish repository", "Push", "Pull", "Sync"))
         self.sync_button.style().unpolish(self.sync_button)
         self.sync_button.style().polish(self.sync_button)
-        self.sync_button.setEnabled(bool(self.repo))
+        self.sync_button.setEnabled(bool(self.repo) and not self.sync_running)
         last = self.prefs.value(f"sync/last-success/{self.repo.pk}", "") if self.repo else ""
-        detail = f"Last successful sync: {last}. " if last else ""
-        self.sync_button.setToolTip(detail + ("Check online changes and show pending uploads or downloads." if self.repo and self.repo.remote_url else label))
+        if self.sync_running:
+            detail = "Checking for updates..."
+        elif self.sync_failed or self.sync_offline:
+            detail = "Unable to connect to the cloud. " + (self.sync_error or "Select to retry.")
+        elif action == "Push":
+            detail = f"{self.sync_ahead} saved version(s) ready to upload."
+        elif action == "Pull":
+            detail = f"{self.sync_behind} new version(s) available."
+        elif action == "Sync":
+            detail = f"{self.sync_behind} incoming and {self.sync_ahead} outgoing version(s)."
+        elif last:
+            detail = f"Last checked {last}. No known pending changes."
+        else:
+            detail = "Check for updates without changing project documents."
+        self.sync_button.setToolTip(detail)
 
     def sync_workspace(self):
         if not self.repo:
@@ -920,7 +940,11 @@ class Window(DesktopActions, QMainWindow):
             return
         action = self.sync_next
         self.sync_running = True
-        self.sync_button.set_value("Syncing...")
+        progress = {"Fetch": "Checking for updates...", "Push": "Uploading changes...",
+                    "Pull": "Downloading updates...", "Sync": "Synchronizing changes..."}
+        self.sync_button.set_value(progress.get(action, "Synchronizing changes..."))
+        self.sync_button.set_symbol({"Fetch": "refresh", "Push": "upload", "Pull": "download", "Sync": "sync"}.get(action, "refresh"))
+        self.sync_button.setEnabled(False)
         if action == "Fetch":
             def checked(message):
                 import re
@@ -928,25 +952,52 @@ class Window(DesktopActions, QMainWindow):
                 self.sync_ahead, self.sync_behind = map(int, counts.groups()) if counts else (0, 0)
                 self.sync_failed = False
                 self.sync_offline = False
+                self.sync_error = ""
                 from datetime import datetime
                 self.prefs.setValue(f"sync/last-success/{self.repo.pk}", datetime.now().astimezone().strftime("%d %b %Y, %H:%M"))
                 self.sync_running = False
+                self.sync_due = time.monotonic() + self.prefs.value("sync/interval", 300, type=int)
                 self.update_sync_button()
-                self.statusBar().showMessage(message, 8000)
-            self.graph_sync("Fetch", sync_done=checked)
+                self.statusBar().showMessage("Update check completed.", 8000)
+            self.graph_sync("Fetch", sync_done=checked, modal=False)
+        elif action == "Sync":
+            def fetched(_message):
+                source = "remote:" + self.repo.active_branch
+                repo = self.repo
+
+                def upload_after_merge():
+                    self.sync_running = True
+                    self.sync_button.set_value("Uploading changes...")
+                    self.sync_button.setEnabled(False)
+                    self.graph_sync("Push", sync_done=lambda result: self.sync_completed(result, "Push"), modal=False)
+
+                self.run_job(lambda: branches.plan(repo, source),
+                    lambda plan: self.resolve_merge(repo, source, plan,
+                        after_merge=upload_after_merge),
+                    "Combining document changes...", modal=False)
+            self.graph_sync("Fetch", sync_done=fetched, modal=False)
         else:
-            self.graph_sync(action, sync_done=lambda message: self.sync_completed(message, action))
+            self.graph_sync(action, sync_done=lambda message: self.sync_completed(message, action), modal=False)
 
     def sync_completed(self, message, action):
         self.sync_running = False
         self.sync_failed = False
         self.sync_offline = False
+        self.sync_error = ""
         if action in ("Push", "Pull", "Sync"):
             self.sync_ahead = self.sync_behind = 0
+            self.sync_due = time.monotonic() + self.prefs.value("sync/interval", 300, type=int)
             from datetime import datetime
             self.prefs.setValue(f"sync/last-success/{self.repo.pk}", datetime.now().astimezone().strftime("%d %b %Y, %H:%M"))
         self.update_sync_button()
-        self.statusBar().showMessage(message, 10000)
+        office_message = {"Push": "Your changes have been uploaded.",
+                          "Pull": "Your project is up to date.",
+                          "Sync": "Your project has been synchronized."}.get(action, message)
+        self.statusBar().showMessage(office_message, 10000)
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        self.sync_due = 0
 
     def select_commit(self, row):
         if row >= 0:
@@ -992,7 +1043,14 @@ class Window(DesktopActions, QMainWindow):
 
     def restore(self):
         path = self.versions.currentText()
-        if path and QMessageBox.question(self,"Restore document",f"Restore {path} from commit #{self.right.currentData()}?") == QMessageBox.StandardButton.Yes:
+        if not path:
+            return
+        warning = ("This replaces the selected document with the saved version. Unsaved changes to that document may be lost. "
+                   "Other saved versions remain in Version History.")
+        if self.rows:
+            warning = "This project has unsaved document changes. " + warning
+        if QMessageBox.question(self, "Restore Version", f"Restore {path} from version #{self.right.currentData()}?\n\n{warning}",
+                                defaultButton=QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
             c = Commit.objects.get(pk=self.right.currentData())
             def finished(_):
                 self.tabs.setCurrentIndex(0)

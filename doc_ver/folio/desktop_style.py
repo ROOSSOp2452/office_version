@@ -5,6 +5,45 @@ from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 
+UI_LABELS = {
+    "commit": "Save Version", "commit message": "Change Summary",
+    "commit description": "Additional Notes", "commit history": "Version History",
+    "push": "Upload Changes", "pull": "Download Updates",
+    "fetch origin": "Check for Updates", "fetch": "Check for Updates",
+    "revert commit": "Undo Version", "clone repository": "Download Project",
+    "create repository": "Create Project", "repository": "Project",
+    "current repository": "Current Project", "branch": "Working Copy",
+    "create branch": "Create Working Copy", "merge conflict": "Conflicting Changes",
+    "merge": "Combine Changes", "remote": "Cloud", "local": "This Computer",
+    "stash": "Set Changes Aside", "uncommitted changes": "Unsaved Changes",
+    "untracked files": "New Files", "working directory": "Project Folder",
+    "head": "Current Version", "origin": "Cloud Project", "diff": "Document Changes",
+    "checkout": "Switch Working Copy",
+}
+
+
+def ui_label(key):
+    return UI_LABELS.get(key.casefold(), key)
+
+
+def error_message(error):
+    """Use office wording and retain the underlying reason for troubleshooting."""
+    from urllib.error import HTTPError
+
+    detail = str(error)
+    if isinstance(error, HTTPError) and error.code == 401:
+        friendly = "Please sign in again."
+    elif "remote branch has changes" in detail.casefold() or "rejected" in detail.casefold():
+        friendly = "New updates are available. Synchronize your project before uploading."
+    elif "conflict" in detail.casefold():
+        friendly = "Someone else changed the same document. Review both versions before continuing."
+    elif isinstance(error, (OSError, TimeoutError, ConnectionError)):
+        friendly = "Unable to connect to the cloud."
+    else:
+        friendly = "The operation could not be completed."
+    return f"{friendly}\n\nTroubleshooting details: {detail}"
+
+
 class ToolbarButton(QPushButton):
     def __init__(self, symbol, caption, value, dropdown=False):
         super().__init__()
@@ -42,6 +81,7 @@ class ToolbarButton(QPushButton):
             painter.drawLine(3, 15, 15, 15)
         painter.end()
         icon.setPixmap(pixmap)
+        self.icon = icon
         layout.addWidget(icon)
         labels = QVBoxLayout()
         labels.setSpacing(0)
@@ -63,6 +103,37 @@ class ToolbarButton(QPushButton):
         self.value.setText(value)
         self.setAccessibleName(self.caption.text() + " " + value)
         self.setToolTip(value)
+
+    def set_symbol(self, symbol):
+        pixmap = QPixmap(36, 36)
+        pixmap.setDevicePixelRatio(2)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor("white"), 1.4))
+        if symbol == "download":
+            painter.drawLine(9, 2, 9, 13)
+            painter.drawLine(9, 13, 5, 9)
+            painter.drawLine(9, 13, 13, 9)
+            painter.drawLine(3, 15, 15, 15)
+        elif symbol == "refresh":
+            painter.drawArc(3, 3, 12, 12, 35 * 16, 285 * 16)
+            painter.drawLine(12, 2, 15, 5)
+            painter.drawLine(15, 5, 11, 6)
+        elif symbol == "sync":
+            painter.drawLine(3, 6, 13, 6)
+            painter.drawLine(13, 6, 10, 3)
+            painter.drawLine(13, 6, 10, 9)
+            painter.drawLine(15, 12, 5, 12)
+            painter.drawLine(5, 12, 8, 9)
+            painter.drawLine(5, 12, 8, 15)
+        else:
+            painter.drawLine(9, 13, 9, 2)
+            painter.drawLine(9, 2, 5, 6)
+            painter.drawLine(9, 2, 13, 6)
+            painter.drawLine(3, 15, 15, 15)
+        painter.end()
+        self.icon.setPixmap(pixmap)
 
 
 STYLE = """
