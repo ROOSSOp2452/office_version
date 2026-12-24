@@ -17,7 +17,7 @@ from openpyxl.formula.tokenizer import Tokenizer
 
 NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
-CELL_KINDS = {"Cell", "Cell formatting"}
+CELL_KINDS = {"Cell", "Cell formatting", "Formula cached result"}
 
 
 def package(data):
@@ -187,6 +187,34 @@ def compare(before, after):
             known = set(sheet_paths(pa).values()) | set(sheet_paths(pb).values())
             known |= {"xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/styles.xml",
                       "xl/sharedStrings.xml", "docProps/core.xml", "docProps/app.xml", "[Content_Types].xml"}
+            old_sheets, new_sheets = sheet_paths(pa), sheet_paths(pb)
+
+            def formula_records(parts, sheet_name, part_name):
+                if part_name not in parts:
+                    return {}
+                root = xml(parts[part_name])
+                result = {}
+                for cell in root.iter(NS + "c"):
+                    formula = cell.find(NS + "f")
+                    if formula is None:
+                        continue
+                    cached = cell.find(NS + "v")
+                    result[cell.get("r", "")] = (
+                        formula.text or "", tuple(sorted(formula.attrib.items())),
+                        cached.text if cached is not None else "", cell.get("t", ""))
+                return result
+
+            for sheet_name in old_sheets.keys() & new_sheets.keys():
+                old_formulas = formula_records(pa, sheet_name, old_sheets[sheet_name])
+                new_formulas = formula_records(pb, sheet_name, new_sheets[sheet_name])
+                for ref in sorted(old_formulas.keys() | new_formulas.keys()):
+                    old_formula = old_formulas.get(ref)
+                    new_formula = new_formulas.get(ref)
+                    location = f"{sheet_name}!{ref}"
+                    if (old_formula is not None and new_formula is not None
+                            and old_formula[:2] == new_formula[:2] and old_formula[2:] != new_formula[2:]):
+                        add("Formula cached result", location, f"{old_formula[2]} ({old_formula[3]})",
+                            f"{new_formula[2]} ({new_formula[3]})")
             from hashlib import sha256
             for part in sorted(pa.keys() | pb.keys()):
                 if part not in known and pa.get(part) != pb.get(part):
@@ -323,6 +351,20 @@ def select(before, after, selected):
                     old.set("s", str(styles.import_index("cellXfs", int(new.get("s")))))
                 else:
                     old.attrib.pop("s", None)
+                continue
+            if change[1] == "Formula cached result":
+                if new is not None:
+                    if new.get("t"):
+                        old.set("t", new.get("t"))
+                    else:
+                        old.attrib.pop("t", None)
+                    cached = old.find(NS + "v")
+                    if cached is not None:
+                        old.remove(cached)
+                    new_cached = new.find(NS + "v")
+                    if new_cached is not None:
+                        formula = old.find(NS + "f")
+                        old.insert(old.index(formula) + 1 if formula is not None else len(old), deepcopy(new_cached))
                 continue
             for child in list(old):
                 if child.tag in {NS + "v", NS + "f", NS + "is"}:

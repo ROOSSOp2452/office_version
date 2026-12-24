@@ -71,7 +71,11 @@ def merge_plan(repo, g, review):
             continue
         if b != a:
             before, after = content(repo, b), content(repo, c)
-            merged = merge_package(path, content(repo, a), before, after) if a and b and c else None
+            try:
+                merged = merge_package(path, content(repo, a), before, after) if a and b and c else None
+            except Exception:
+                # Unsupported package semantics require a user-selected side.
+                merged = None
             if merged is None:
                 elements = []
 
@@ -83,12 +87,15 @@ def merge_plan(repo, g, review):
                     )
                     return current
 
-                supports_elements = (
-                    a
-                    and b
-                    and c
-                    and merge_package(path, content(repo, a), before, after, collect) is not None
-                )
+                try:
+                    supports_elements = (
+                        a
+                        and b
+                        and c
+                        and merge_package(path, content(repo, a), before, after, collect) is not None
+                    )
+                except Exception:
+                    supports_elements = False
                 conflicts.append(
                     {
                         "path": path,

@@ -2,6 +2,7 @@
 from hashlib import sha256
 from io import BytesIO
 from pathlib import PurePosixPath
+import posixpath
 from urllib.parse import unquote, urlsplit
 from zipfile import BadZipFile, ZipFile
 from zlib import error as ZlibError
@@ -42,17 +43,29 @@ def xml(data):
     return node
 
 
-def _part_target(target):
-    """Resolve an internal OPC relationship URI to a canonical ZIP part name."""
+def resolve_relationship_target(source_part, target):
+    """Resolve an OPC internal relationship target to a canonical package part.
+
+    ``source_part`` is None for the package root relationship part. External
+    relationship targets must be identified by the caller and are never passed
+    here or fetched.
+    """
     if not target or "\\" in target:
         raise ValueError("Unsafe relationship target")
     parsed = urlsplit(target)
     if parsed.scheme or parsed.netloc or parsed.query or parsed.fragment:
-        raise ValueError("Relationship target is not a package part")
+        raise ValueError("Relationship target is not an internal package part")
     raw = unquote(parsed.path)
-    if not raw or "\x00" in raw or any(seg in (".", "..") for seg in raw.split("/")):
+    if not raw or "\x00" in raw:
         raise ValueError("Unsafe relationship target")
-    return raw.lstrip("/")
+    if raw.startswith("/"):
+        combined = raw.lstrip("/")
+    else:
+        combined = posixpath.join(posixpath.dirname(source_part) if source_part else "", raw)
+    resolved = posixpath.normpath(combined)
+    if resolved in ("", ".", "..") or resolved.startswith("../") or resolved.startswith("/"):
+        raise ValueError("Relationship target escapes the package")
+    return resolved
 
 
 def _validate_zip(name, data):
@@ -94,16 +107,18 @@ def _validate_zip(name, data):
             if len(roots) != 1 or roots[0].get("TargetMode", "Internal").lower() != "internal":
                 raise ValidationError("INVALID_OFFICE_RELATIONSHIP: Package must contain one internal Office document relationship.")
             try:
-                main = _part_target(roots[0].get("Target", ""))
+                main = resolve_relationship_target(None, roots[0].get("Target", ""))
             except ValueError:
                 raise ValidationError("INVALID_OFFICE_RELATIONSHIP: Office document relationship has an unsafe target.") from None
             if main not in names:
                 raise ValidationError("INVALID_OFFICE_RELATIONSHIP: Office document relationship points to a missing part.")
             expected_type, root_name, schema = FORMATS[ext]
-            part_name = "/" + main
-            declared = [item.get("ContentType") for item in types
-                        if (item.tag == f"{{{CT_NS}}}Override" and item.get("PartName") == part_name)]
-            if len(declared) != 1 or declared[0] != expected_type:
+            try:
+                from folio.opc import resolve_content_type
+                declared = resolve_content_type(types, main)
+            except ValueError:
+                raise ValidationError("INVALID_CONTENT_TYPE: Ambiguous or invalid OPC content type declarations.") from None
+            if not isinstance(declared, str) or declared.casefold() != expected_type.casefold():
                 raise ValidationError("INVALID_CONTENT_TYPE: Main document part does not match the file extension.")
             root = xml(package.read(main))
             qname = etree.QName(root)
@@ -111,6 +126,11 @@ def _validate_zip(name, data):
                           f"http://purl.oclc.org/ooxml/{schema}/main"}
             if qname.localname != root_name or qname.namespace not in namespaces:
                 raise ValidationError("INVALID_DOCUMENT_XML: Main document XML root or namespace is invalid.")
+            # Validate every relationship target and XML part before treating
+            # downstream parser errors as a non-blocking analysis limitation.
+            from folio.opc import inspect
+            inspect(data, max_parts=_limit("OFFICE_PACKAGE_MAX_ENTRIES", "OFFICE_PACKAGE_MAX_ENTRIES", DEFAULT_ENTRY_COUNT),
+                    max_expanded=max_total, max_xml_part=max_entry)
     except ValidationError:
         raise
     except (BadZipFile, RuntimeError, KeyError, ValueError, etree.XMLSyntaxError, ZlibError, OSError, EOFError) as error:
@@ -122,7 +142,7 @@ def validate_package(name, data):
     folder, _, leaf = name.rpartition("/")
     if not safe_folder(folder) or name.startswith("/") or not safe_document_name(leaf):
         raise ValidationError("INVALID_OFFICE_PACKAGE: Choose an Office document with a valid filename and path.")
-    if len(data) > settings.DOCUMENT_BYTES:
+    if len(data) > getattr(settings, "DOCUMENT_BYTES", DEFAULT_PACKAGE_BYTES):
         raise ValidationError("PACKAGE_SIZE_EXCEEDED: Document storage limit exceeded.")
     _validate_zip(name, data)
 
@@ -176,6 +196,16 @@ def text_changes(before, after, changes):
 
 
 def diff(before, after):
-    old, new = parts(before), parts(after)
-    return [(name, "Added" if name not in old else "Removed" if name not in new else "Modified")
-            for name in sorted(old.keys() | new.keys()) if old.get(name) != new.get(name)]
+    from folio.opc import compare as compare_opc
+    try:
+        result = compare_opc(before, after)
+        rows = [(item["part"], item["action"]) for item in result["parts"]]
+        if not result["binary_equal"] and not rows:
+            rows.append(("[Binary SHA-256]", "Modified"))
+        return rows
+    except Exception:
+        # A malformed/unsupported analysis record must not block access to
+        # already admitted bytes; retain the conservative raw-part hash view.
+        old, new = parts(before), parts(after)
+        return [(name, "Added" if name not in old else "Removed" if name not in new else "Modified")
+                for name in sorted(old.keys() | new.keys()) if old.get(name) != new.get(name)]

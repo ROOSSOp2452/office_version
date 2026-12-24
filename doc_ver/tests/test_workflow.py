@@ -170,7 +170,10 @@ class Workflow(unittest.TestCase):
         code = ("import django; django.setup(); from folio.service import Repository,scan;"
                 f"r=Repository.objects.get(pk={self.repo.pk}); assert r.commit_set.count()==1;"
                 "assert scan(r)[0]['status']=='Modified'")
-        subprocess.run([sys.executable,"-c",code],check=True)
+        env = os.environ.copy()
+        env["DJANGO_SETTINGS_MODULE"] = "folio.settings"
+        env["FOLIO_DATABASE_PATH"] = str(connections["default"].settings_dict["NAME"])
+        subprocess.run([sys.executable, "-c", code], check=True, env=env)
 
     def test_incomplete_save_and_stale_review(self):
         self.path.write_bytes(b"Partial")

@@ -268,7 +268,7 @@ class ModuleTests(TestCase):
                 with ZipFile(stream, "w") as package:
                     macro_type = '<Default Extension="bin" ContentType="application/vnd.ms-office.vbaProject"/>' if ext == ".xlsm" else ""
                     package.writestr("[Content_Types].xml", f'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">{macro_type}<Override PartName="/{main}" ContentType="{content_type}"/></Types>')
-                    package.writestr("_rels/.rels", f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="{main}"/></Relationships>')
+                    package.writestr("_rels/.rels", f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="{main}"/></Relationships>')
                     package.writestr(main, f'<{tag} xmlns="{namespace}"/>')
                     if ext == ".xlsm":
                         package.writestr("xl/vbaProject.bin", b"\x00VBA macro payload\x00")

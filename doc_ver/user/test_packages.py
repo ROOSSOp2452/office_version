@@ -4,10 +4,11 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase, override_settings
 
-from .packages import validate_package
+from .packages import resolve_relationship_target, validate_package
 
 
-def package(ext=".docx", part="custom/main.xml", strict=False, target=None, mime_override=None):
+def package(ext=".docx", part="custom/main.xml", strict=False, target=None, mime_override=None,
+            use_default=False):
     spec = {
         ".docx": ("wordprocessingml.document", "document", "wordprocessingml"),
         ".xlsx": ("spreadsheetml.sheet", "workbook", "spreadsheetml"),
@@ -24,7 +25,9 @@ def package(ext=".docx", part="custom/main.xml", strict=False, target=None, mime
               "http://schemas.openxmlformats.org/officeDocument/2006/relationships")
     out = BytesIO()
     with ZipFile(out, "w", ZIP_DEFLATED) as z:
-        z.writestr("[Content_Types].xml", f'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/{part}" ContentType="{mime}"/></Types>')
+        declaration = (f'<Default Extension="{part.rsplit(".", 1)[-1]}" ContentType="{mime}"/>'
+                       if use_default else f'<Override PartName="/{part}" ContentType="{mime}"/>')
+        z.writestr("[Content_Types].xml", f'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">{declaration}</Types>')
         z.writestr("_rels/.rels", f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{rel_ns}/officeDocument" Target="{target}"/></Relationships>')
         z.writestr(part, f'<{root} xmlns="{ns}"/>')
     return out.getvalue()
@@ -38,6 +41,31 @@ class OfficePackageValidationTests(SimpleTestCase):
 
     def test_strict_ooxml(self):
         validate_package("Strict.docx", package(strict=True))
+
+    def test_xlsx_main_part_can_use_default_content_type(self):
+        validate_package("Workbook.xlsx", package(".xlsx", part="xl/workbook.xml", use_default=True))
+
+    def test_override_takes_precedence_over_default(self):
+        data = package(".xlsx", part="xl/workbook.xml", use_default=True)
+        source = BytesIO(data)
+        out = BytesIO()
+        with ZipFile(source) as old, ZipFile(out, "w", ZIP_DEFLATED) as new:
+            for name in old.namelist():
+                content = old.read(name)
+                if name == "[Content_Types].xml":
+                    content = content.replace(b"<Default", b'<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Default', 1)
+                new.writestr(name, content)
+        validate_package("Workbook.xlsx", out.getvalue())
+
+    def test_nested_relationship_target_resolution(self):
+        self.assertEqual(resolve_relationship_target("word/document.xml", "media/image%201.png"),
+                         "word/media/image 1.png")
+        self.assertEqual(resolve_relationship_target("word/document.xml", "../media/image.png"),
+                         "media/image.png")
+        self.assertEqual(resolve_relationship_target(None, "xl/workbook.xml"), "xl/workbook.xml")
+        for target in ("../../outside.xml", "https://example.invalid/file", "a\\b.xml"):
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                resolve_relationship_target("word/document.xml", target)
 
     @override_settings(OFFICE_PACKAGE_MAX_ENTRIES=2)
     def test_entry_limit_has_actionable_error(self):

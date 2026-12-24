@@ -7,7 +7,7 @@ from django.conf import settings
 from django.db import transaction
 
 from . import storage
-from .office_diff import compare_file
+from .office_diff import compare_for_storage as compare_file
 from .line_staging import stage_lines
 from .models import Branch, Commit, CommitFile, DocumentChange, Repository, Snapshot, TrackedFile
 from .monitor import inventory, stable_files

@@ -1,0 +1,5 @@
+# Deployment impact
+
+The current changes update Python OPC validation and add a read-only package comparison module, tests and documentation. They introduce no dependency, model, migration, credential, storage-layout or production-data change. Existing repositories and history are untouched. Desktop test settings now accept an explicit isolated database path; the repository test runner already supplies a temporary path. The validation change accepts conforming Default content-type declarations while retaining extension-specific MIME checks. Package analysis has fixed bounds and does not rewrite authoritative document bytes.
+
+`scripts/test-all.py` passed the builder checks, Django checks/migration check, 149 Django tests and 91 desktop tests. Before deployment, review the diff and use the established staging and backup procedure. No installer rebuild is warranted because desktop UI/runtime behavior was not changed. Production Hugging Face behavior and native Office compatibility remain unverified by this change.

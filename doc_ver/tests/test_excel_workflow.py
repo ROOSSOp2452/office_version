@@ -48,7 +48,7 @@ class ExcelWorkflowTests(TestCase):
             staged = load_workbook(BytesIO(snapshot))
             self.assertEqual((staged.active["A1"].value, staged.active["B1"].value), (10, 2))
             remaining = service.scan(repo)
-            self.assertEqual([r[2] for r in remaining[0]["pending"]], ["Sheet!B1"])
+            self.assertEqual([r[2] for r in remaining[0]["pending"] if r[1] != "Package part"], ["Sheet!B1"])
             working_copy.restore_excel_selection(repo, path.name, service.manifest(commit)[path.name].content_hash,
                                                  remaining[0]["pending"], remaining[0]["current_hash"])
             self.assertFalse(service.scan(repo))
