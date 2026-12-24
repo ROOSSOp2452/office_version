@@ -395,16 +395,15 @@ class Window(DesktopActions, QMainWindow):
         self.branch_button.clicked.connect(self.show_branch_menu)
         self.sync_button = ToolbarButton("sync", "Remote", "Publish repository")
         self.sync_button.setMinimumWidth(140)
-        self.sync_button.clicked.connect(lambda: self.graph_sync(
-            "Fetch" if self.repo.remote_url else "Publish repository"))
+        self.sync_ahead = self.sync_behind = 0
+        self.sync_next = "Fetch"
+        self.sync_failed = False
+        self.sync_offline = False
+        self.sync_running = False
+        self.sync_button.clicked.connect(self.sync_workspace)
         for control in (self.repo_button, self.branch_button, self.sync_button):
             top.addWidget(control)
         top.addStretch()
-        self.pull_button = repository.addAction("Pull origin", lambda: self.graph_sync("Pull"))
-        self.push_button = repository.addAction("Push origin", lambda: self.graph_sync("Push"))
-        self.upload_button = button("Push to Doc-Ver", lambda: self.graph_sync("Push"))
-        self.upload_button.setToolTip("Upload committed documents and branch history to the connected repository.")
-        top.addWidget(self.upload_button)
         top.addWidget(button("Account", self.account_settings))
         layout.addWidget(toolbar)
         self.welcome, welcome_layout = panel()
@@ -456,24 +455,22 @@ class Window(DesktopActions, QMainWindow):
         description_toggle.toggled.connect(self.description.setVisible)
         form.addWidget(description_toggle)
         form.addWidget(self.description)
-        self.upload_commit = QCheckBox("Upload commit to Doc-Ver")
+        self.upload_commit = QCheckBox("Upload saved version to Online Workspace")
         self.upload_commit.setChecked(True)
         self.upload_commit.setToolTip("Save locally, then upload to the connected repository so collaborators can clone and merge it.")
         self.upload_commit.toggled.connect(self.update_commit_label)
         form.addWidget(self.upload_commit)
-        self.commit_btn = button("Commit", self.commit)
+        self.commit_btn = button("Save Version", self.commit)
         self.commit_btn.setShortcut("Ctrl+Return")
         self.sync_button.setShortcut("Ctrl+Shift+F")
-        self.pull_button.setShortcut("Ctrl+Shift+L")
-        self.push_button.setShortcut("Ctrl+Shift+P")
         self.commit_btn.setObjectName("primary")
         self.working.files.itemChanged.connect(self.update_selection)
         form.addWidget(self.commit_btn)
         changes_button = QPushButton("Manage changes")
         changes_menu = QMenu(changes_button)
-        self.stash_action = changes_menu.addAction("Stash selected changes", lambda: self.manage_changes(True))
-        self.discard_action = changes_menu.addAction("Discard selected changes…", lambda: self.manage_changes(False))
-        changes_menu.addAction("Restore stash…", self.restore_stash)
+        self.stash_action = changes_menu.addAction("Save selected changes for later", lambda: self.manage_changes(True))
+        self.discard_action = changes_menu.addAction("Undo selected changes…", lambda: self.manage_changes(False))
+        changes_menu.addAction("Resume saved changes…", self.restore_stash)
         changes_button.setMenu(changes_menu)
         form.addWidget(changes_button)
         parts.addWidget(composer)
@@ -589,6 +586,10 @@ class Window(DesktopActions, QMainWindow):
             self.observer.join()
             self.observer = None
         self.repo = Repository.objects.filter(pk=selected).first()
+        self.sync_ahead = self.sync_behind = 0
+        self.sync_failed = False
+        self.sync_offline = False
+        self.sync_running = False
         self.rows = []
         self.working.display([])
         self.commit_btn.setEnabled(False)
@@ -597,9 +598,6 @@ class Window(DesktopActions, QMainWindow):
         self.status.clear()
         self.repo_button.set_value(self.repo.name if self.repo else "Select repository")
         self.sync_button.setEnabled(bool(self.repo))
-        self.pull_button.setEnabled(bool(self.repo and self.repo.remote_url))
-        self.push_button.setEnabled(bool(self.repo and self.repo.remote_url))
-        self.upload_button.setEnabled(bool(self.repo and self.repo.remote_url))
         self.manage_branches.setEnabled(bool(self.repo))
         self.workspace.setVisible(self.repo is not None)
         self.welcome.setVisible(self.repo is None)
@@ -636,6 +634,11 @@ class Window(DesktopActions, QMainWindow):
             except Exception as error:
                 logging.exception("Repository operation failed")
                 self.status.setText(str(error))
+                if self.sync_running:
+                    self.sync_running = False
+                    self.sync_failed = True
+                    self.sync_offline = isinstance(error, (OSError, TimeoutError, ConnectionError))
+                    self.update_sync_button()
                 if self.modal:
                     QMessageBox.warning(self,"Repository operation",str(error))
                 self.next_scan = time.monotonic() + 4
@@ -829,17 +832,26 @@ class Window(DesktopActions, QMainWindow):
             self.history()
             self.next_scan = 0
             if error is not None:
-                message = ("Commit saved locally, but upload to Doc-Ver failed. "
-                           "Use Push to Doc-Ver to retry; you do not need to commit again.\n\n" + error)
+                self.sync_failed = True
+                self.sync_next = "Push"
+                self.update_sync_button()
+                message = ("Version saved locally, but upload failed. "
+                           "Choose Retry Sync; you do not need to save another version.\n\n" + error)
                 self.status.setText(message)
                 QMessageBox.warning(self, "Document upload failed", message)
             elif upload:
-                message = f"Documents and history uploaded to Doc-Ver on {repo.active_branch}."
+                self.sync_failed = False
+                self.sync_ahead = self.sync_behind = 0
+                self.sync_next = "Fetch"
+                from datetime import datetime
+                self.prefs.setValue(f"sync/last-success/{repo.pk}", datetime.now().astimezone().strftime("%d %b %Y, %H:%M"))
+                self.update_sync_button()
+                message = f"Your changes are available in the Online Workspace on {repo.active_branch}."
                 self.status.setText(message)
                 self.statusBar().showMessage(message, 15000)
             else:
-                message = ("Commit saved locally. Use Push to Doc-Ver to upload it." if repo.remote_url
-                           else "Commit saved locally. Publish repository to store documents on Doc-Ver.")
+                message = ("Version saved locally. Use Upload Changes to send it online." if repo.remote_url
+                           else "Version saved locally. Publish this workspace to make it available online.")
                 self.status.setText(message)
                 self.statusBar().showMessage(message, 15000)
         if repo:
@@ -848,15 +860,12 @@ class Window(DesktopActions, QMainWindow):
     def update_commit_label(self):
         if self.repo:
             upload = self.repo.remote_url and self.upload_commit.isChecked()
-            self.commit_btn.setText(("Commit and push to " if upload else "Commit locally to ") + self.repo.active_branch)
+            self.commit_btn.setText(("Save and Upload to " if upload else "Save Version to ") + self.repo.active_branch)
 
     def history(self):
         commits = branches.history(service.current_branch(self.repo).head)
         self.branch_button.set_value(self.repo.active_branch)
-        self.sync_button.set_value("Fetch origin" if self.repo.remote_url else "Publish repository")
-        self.pull_button.setEnabled(bool(self.repo.remote_url))
-        self.push_button.setEnabled(bool(self.repo.remote_url))
-        self.upload_button.setEnabled(bool(self.repo.remote_url))
+        self.update_sync_button()
         self.upload_commit.setVisible(bool(self.repo.remote_url))
         self.update_commit_label()
         self.commit_list.blockSignals(True)
@@ -874,6 +883,66 @@ class Window(DesktopActions, QMainWindow):
             box.blockSignals(False)
         self.left.setCurrentIndex(min(1,len(commits)-1))
         self.fill_versions()
+
+    def update_sync_button(self):
+        if not self.repo:
+            label, action = "Check for Updates", "Fetch"
+        elif not self.repo.remote_url:
+            label, action = "Publish Workspace", "Publish repository"
+        elif self.sync_offline:
+            label, action = "Offline", self.sync_next
+        elif self.sync_failed:
+            label, action = "Retry Sync", self.sync_next
+        elif self.sync_ahead and self.sync_behind:
+            label, action = f"Sync Changes ({self.sync_ahead}↑ {self.sync_behind}↓)", "Sync"
+        elif self.sync_ahead:
+            label, action = f"Upload Changes ({self.sync_ahead})", "Push"
+        elif self.sync_behind:
+            label, action = f"Download Updates ({self.sync_behind})", "Pull"
+        else:
+            label, action = "Check for Updates", "Fetch"
+        self.sync_next = action
+        self.sync_button.set_value(label)
+        self.sync_button.setEnabled(bool(self.repo))
+        last = self.prefs.value(f"sync/last-success/{self.repo.pk}", "") if self.repo else ""
+        detail = f"Last successful sync: {last}. " if last else ""
+        self.sync_button.setToolTip(detail + ("Check online changes and show pending uploads or downloads." if self.repo and self.repo.remote_url else label))
+
+    def sync_workspace(self):
+        if not self.repo:
+            return
+        if not self.repo.remote_url:
+            self.graph_sync("Publish repository")
+            return
+        action = self.sync_next
+        self.sync_running = True
+        self.sync_button.set_value("Syncing...")
+        if action == "Fetch":
+            def checked(message):
+                import re
+                counts = re.search(r"(\d+) ahead, (\d+) behind", message)
+                self.sync_ahead, self.sync_behind = map(int, counts.groups()) if counts else (0, 0)
+                self.sync_failed = False
+                self.sync_offline = False
+                from datetime import datetime
+                self.prefs.setValue(f"sync/last-success/{self.repo.pk}", datetime.now().astimezone().strftime("%d %b %Y, %H:%M"))
+                self.sync_running = False
+                self.update_sync_button()
+                self.statusBar().showMessage(message, 8000)
+            self.graph_sync("Fetch", sync_done=checked)
+        else:
+            self.graph_sync(action, sync_done=lambda message: self.sync_completed(message, action))
+
+    def sync_completed(self, message, action):
+        self.sync_running = False
+        self.sync_failed = False
+        self.sync_offline = False
+        if action in ("Push", "Pull", "Sync"):
+            self.sync_ahead = self.sync_behind = 0
+            from datetime import datetime
+            self.prefs.setValue(f"sync/last-success/{self.repo.pk}", datetime.now().astimezone().strftime("%d %b %Y, %H:%M"))
+        self.update_sync_button()
+        self.statusBar().showMessage(message, 10000)
 
     def select_commit(self, row):
         if row >= 0:

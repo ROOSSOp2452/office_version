@@ -48,7 +48,7 @@ class Desktop(unittest.TestCase):
                         window.scanned(service.scan(window.repo))
                         window.message.setText("Share document")
                         self.assertTrue(window.upload_commit.isChecked())
-                        self.assertEqual(window.commit_btn.text(), "Commit and push to main")
+                        self.assertEqual(window.commit_btn.text(), "Save and Upload to main")
                         if mode == "local":
                             window.upload_commit.setChecked(False)
                         if mode == "failed_upload":
@@ -67,10 +67,10 @@ class Desktop(unittest.TestCase):
                             push.assert_called_once_with(window.repo, client.return_value, "Push")
                             if mode == "failed_upload":
                                 warning.assert_called_once()
-                                self.assertIn("do not need to commit again", window.status.text())
+                                self.assertIn("do not need to save another version", window.status.text())
                             else:
                                 warning.assert_not_called()
-                                self.assertIn("uploaded to Doc-Ver", window.status.text())
+                                self.assertIn("available in the Online Workspace", window.status.text())
                     finally:
                         window.close()
                         transaction.set_rollback(True)

@@ -132,7 +132,7 @@ class DesktopActions:
                     finished.set()
             self.run_job(work, lambda r: self.reload_repos(r.pk), 'Cloning repository...')
 
-    def graph_sync(self, action=None):
+    def graph_sync(self, action=None, sync_done=None):
         repo = self.repo
         options = ["Browse repositories", "Clone", "Legacy working copy"]
         if repo:
@@ -186,8 +186,9 @@ class DesktopActions:
             self.history()
             self.status.setText(message)
             self.next_scan = 0
-            if action == "Fetch":
-                self.sync_button.setToolTip(message)
+            if sync_done:
+                sync_done(message)
+            elif action == "Fetch":
                 self.statusBar().showMessage(message, 8000)
             else:
                 QMessageBox.information(self, action, message)
