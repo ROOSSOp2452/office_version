@@ -1,6 +1,7 @@
 from hashlib import sha256
 import base64
 from django.contrib import messages
+from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import Http404
@@ -24,6 +25,7 @@ def content(repo, digest):
     )
 
 
+@login_required
 def preview(request, pk, key):
     repo = service.access(request.user, pk)
     data = content(repo, key)
@@ -108,6 +110,7 @@ def merge_plan(repo, g, review):
     return result, conflicts, blobs
 
 
+@login_required
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
 def review(request, pk):
@@ -130,6 +133,7 @@ def review(request, pk):
         "title": "Branches and reviews",
         "refs": sorted(g.refs),
         "selected": selected,
+        "branch_head": head or "",
         "files": {p: h for p, h in children.items() if "/" not in p},
         "commits": commits,
         "reviews": repo.mergerequest_set.order_by("-pk"),

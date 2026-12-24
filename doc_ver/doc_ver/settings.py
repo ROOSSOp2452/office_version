@@ -206,6 +206,25 @@ if os.getenv("FOLIO_GRAPH_STORAGE_DIR"):
                               "OPTIONS": {"location": os.environ["FOLIO_GRAPH_STORAGE_DIR"]}},
     }
 
+# B2 is the production object store. Keep the old alias available while migrating.
+OBJECT_STORAGE_PRIMARY = os.getenv("DOCVER_STORAGE_BACKEND", "database") == "b2"
+if OBJECT_STORAGE_PRIMARY:
+    STORAGES = globals().get("STORAGES", {
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    })
+    GRAPH_STORAGE_ALIAS = "b2"
+    STORAGES["b2"] = {
+        "BACKEND": "user.b2_storage.B2Storage",
+        "OPTIONS": {
+            "bucket_name": os.getenv("B2_BUCKET_NAME", ""),
+            "endpoint_url": os.getenv("B2_ENDPOINT_URL", ""),
+            "access_key_id": os.getenv("B2_APPLICATION_KEY_ID", ""),
+            "secret_access_key": os.getenv("B2_APPLICATION_KEY", ""),
+        },
+    }
+MIDDLEWARE.append("user.b2_storage.StorageErrorMiddleware")
+
 # Defaults copied to new organizations; existing quotas remain administrator configurable.
 ORGANIZATION_REPOSITORY_LIMIT = int(os.getenv("FOLIO_ORG_REPOSITORY_LIMIT", "100"))
 ORGANIZATION_MEMBER_LIMIT = int(os.getenv("FOLIO_ORG_MEMBER_LIMIT", "100"))

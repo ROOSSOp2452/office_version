@@ -12,6 +12,7 @@ from django.db import transaction
 from django.http import JsonResponse, Http404
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from folio.graph_format import identity, node, reachable
@@ -20,20 +21,23 @@ from . import object_store
 from . import repositories as service
 from .desktop_auth import bearer
 from .forms import RepositoryForm
-from .models import GraphObject, RepositoryGraph
+from .models import GraphObject, RepositoryGraph, CommitMetadata
 from .packages import validate_package
 
 
-def add_node(graph, message, files, date):
+def add_node(graph, message, files, date, uploader=None):
     parent = graph.refs.get("main")
     value = node(message, "", date.isoformat(), [parent] if parent else [], files.copy())
     key = identity(value)
     graph.nodes[key] = value
     graph.refs["main"] = key
+    CommitMetadata.objects.get_or_create(repository_id=graph.repository_id, key=key,
+                                         defaults={"uploaded_by_id": uploader})
 
 
 def remember(repo, version):
-    object_store.persist(repo, version.content_hash, version.data)
+    if not version.blob_id:
+        object_store.persist(repo, version.content_hash, version.content)
 
 
 def reconcile(repo):
@@ -44,7 +48,7 @@ def reconcile(repo):
         for version in service.repo_versions(repo).select_related("file").order_by("pk"):
             remember(repo, version)
             files[version.file.file_name] = version.content_hash
-            add_node(graph, version.message, files, version.created_at)
+            add_node(graph, version.message, files, version.created_at, version.author_id)
     head = graph.refs.get("main")
     working = dict(
         repo.trackedfile_set.exclude(status="Deleted").values_list("file_name", "current_hash")
@@ -88,14 +92,41 @@ def extra_usage(repo, nodes=None, represented=()):
             branch_versions(repo, nodes, represented).items()}
 
 
-def web_change(repo, message, date, version=None):
+def validate_projected_storage(repo, nodes, objects, branch, before, after):
+    """Reject quota violations before sending any new bytes to object storage."""
+    used = defaultdict(int)
+    represented = set()
+    for path, digest, size in service.repo_versions(repo).values_list("file__file_path", "content_hash", "size"):
+        used[path] += size
+        represented.add((path, digest))
+    if branch == "main":
+        for path, digest in after.items():
+            if before.get(path) != digest:
+                used[path.casefold()] += objects[digest]
+                represented.add((path.casefold(), digest))
+    pairs = {(path.casefold(), digest) for value in nodes.values() for path, digest in value["files"].items()}
+    for path, digest in pairs - represented:
+        used[path] += objects[digest]
+    total = sum(used.values())
+    if any(size > settings.DOCUMENT_BYTES for size in used.values()):
+        raise ValidationError("Document storage limit exceeded.")
+    if total > settings.REPOSITORY_BYTES:
+        raise ValidationError("Repository storage limit exceeded.")
+    current = service.bytes_used(service.repo_versions(repo)) + sum(extra_usage(repo).values())
+    owner = repo.organization if repo.organization_id else repo.owner
+    limit = owner.storage_limit if repo.organization_id else settings.ACCOUNT_BYTES
+    if service.owner_bytes(owner) - current + total > limit:
+        raise ValidationError("Account storage limit exceeded.")
+
+
+def web_change(repo, message, date, version=None, uploader=None):
     graph = RepositoryGraph.objects.filter(repository=repo).first()
     if graph is None:
-        return
+        return reconcile(repo) if getattr(settings, "OBJECT_STORAGE_PRIMARY", False) else None
     if version:
         remember(repo, version)
     files = dict(repo.trackedfile_set.exclude(status="Deleted").values_list("file_name", "current_hash"))
-    add_node(graph, message, files, date)
+    add_node(graph, message, files, date, version.author_id if version else uploader)
     graph.save(update_fields=["nodes", "refs"])
 
 
@@ -127,6 +158,14 @@ def purge_version(repo, path, digest):
     graph.nodes = nodes
     graph.refs = {name: keys.get(key) for name, key in graph.refs.items()}
     graph.save(update_fields=["nodes", "refs"])
+    for record in list(CommitMetadata.objects.filter(repository=repo)):
+        replacement = keys.get(record.key)
+        if replacement and replacement != record.key:
+            copied, created = CommitMetadata.objects.get_or_create(repository=repo, key=replacement,
+                defaults={"uploaded_by_id": record.uploaded_by_id})
+            if created:
+                CommitMetadata.objects.filter(pk=copied.pk).update(uploaded_at=record.uploaded_at)
+    CommitMetadata.objects.filter(repository=repo).exclude(key__in=nodes).delete()
     if not any(digest in n["files"].values() for n in nodes.values()):
         GraphObject.objects.filter(repository=repo, digest=digest).delete()
 
@@ -229,6 +268,9 @@ def push(account, repo, graph, body, review=None):
         raise ValueError("Repository history metadata exceeds 4 MiB.")
     if refs.get(name) == head:
         return
+    before = nodes[refs[name]]["files"] if refs.get(name) else {}
+    after = nodes[head]["files"]
+    validate_projected_storage(repo, nodes, objects, name, before, after)
     for digest, data in uploaded.items():
         object_store.persist(repo, digest, data)
     existing = service.repo_versions(repo)
@@ -256,11 +298,14 @@ def push(account, repo, graph, body, review=None):
         raise ValidationError("Document storage limit exceeded.")
     refs[name] = head
     graph.save()
+    for key in new_nodes:
+        CommitMetadata.objects.get_or_create(repository=repo, key=key, defaults={"uploaded_by": account})
     repo.save(update_fields=["updated"])
     service.record(account, repo, "Merged document changes" if len(nodes[head]["parents"]) == 2 else "Pushed branch")
 
 
 @csrf_exempt
+@never_cache
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
 def endpoint(request, pk=None):

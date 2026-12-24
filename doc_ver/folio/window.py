@@ -14,7 +14,8 @@ from .desktop_style import STYLE, ToolbarButton
 from .diff_table import DiffTable
 
 from .actions import DesktopActions
-from . import branches, service, working_copy
+from . import branches, graph_sync, service, working_copy
+from .configuration import default_server
 from .models import Commit, Repository
 from .monitor import observe
 
@@ -401,6 +402,9 @@ class Window(DesktopActions, QMainWindow):
         top.addStretch()
         self.pull_button = repository.addAction("Pull origin", lambda: self.graph_sync("Pull"))
         self.push_button = repository.addAction("Push origin", lambda: self.graph_sync("Push"))
+        self.upload_button = button("Push to Doc-Ver", lambda: self.graph_sync("Push"))
+        self.upload_button.setToolTip("Upload committed documents and branch history to the connected repository.")
+        top.addWidget(self.upload_button)
         top.addWidget(button("Account", self.account_settings))
         layout.addWidget(toolbar)
         self.welcome, welcome_layout = panel()
@@ -452,6 +456,11 @@ class Window(DesktopActions, QMainWindow):
         description_toggle.toggled.connect(self.description.setVisible)
         form.addWidget(description_toggle)
         form.addWidget(self.description)
+        self.upload_commit = QCheckBox("Upload commit to Doc-Ver")
+        self.upload_commit.setChecked(True)
+        self.upload_commit.setToolTip("Save locally, then upload to the connected repository so collaborators can clone and merge it.")
+        self.upload_commit.toggled.connect(self.update_commit_label)
+        form.addWidget(self.upload_commit)
         self.commit_btn = button("Commit", self.commit)
         self.commit_btn.setShortcut("Ctrl+Return")
         self.sync_button.setShortcut("Ctrl+Shift+F")
@@ -590,6 +599,7 @@ class Window(DesktopActions, QMainWindow):
         self.sync_button.setEnabled(bool(self.repo))
         self.pull_button.setEnabled(bool(self.repo and self.repo.remote_url))
         self.push_button.setEnabled(bool(self.repo and self.repo.remote_url))
+        self.upload_button.setEnabled(bool(self.repo and self.repo.remote_url))
         self.manage_branches.setEnabled(bool(self.repo))
         self.workspace.setVisible(self.repo is not None)
         self.welcome.setVisible(self.repo is None)
@@ -796,15 +806,49 @@ class Window(DesktopActions, QMainWindow):
         description = self.description.toPlainText()
         author_name = self.prefs.value("author_name", "")
         author_email = self.prefs.value("author_email", "")
-        def finished(_):
+        upload = bool(repo and repo.remote_url and self.upload_commit.isChecked())
+        server = self.prefs.value("server", default_server())
+
+        def work():
+            service.record(repo, msg, expected, selected=selected, description=description,
+                           selected_lines=selected_lines, author_name=author_name,
+                           author_email=author_email)
+            if upload:
+                try:
+                    remote = graph_sync.client(repo.remote_url, trusted_server=server,
+                                               identity=repo.remote_identity)
+                    graph_sync.synchronize(repo, remote, "Push")
+                except Exception as error:
+                    logging.exception("Commit saved locally but upload failed")
+                    return str(error)
+            return None
+
+        def finished(error):
             self.description.clear()
             self.message.clear()
             self.history()
             self.next_scan = 0
+            if error is not None:
+                message = ("Commit saved locally, but upload to Doc-Ver failed. "
+                           "Use Push to Doc-Ver to retry; you do not need to commit again.\n\n" + error)
+                self.status.setText(message)
+                QMessageBox.warning(self, "Document upload failed", message)
+            elif upload:
+                message = f"Documents and history uploaded to Doc-Ver on {repo.active_branch}."
+                self.status.setText(message)
+                self.statusBar().showMessage(message, 15000)
+            else:
+                message = ("Commit saved locally. Use Push to Doc-Ver to upload it." if repo.remote_url
+                           else "Commit saved locally. Publish repository to store documents on Doc-Ver.")
+                self.status.setText(message)
+                self.statusBar().showMessage(message, 15000)
         if repo:
-            self.run_job(lambda: service.record(repo,msg,expected,selected=selected,description=description,
-                                                selected_lines=selected_lines, author_name=author_name,
-                                                author_email=author_email),finished,"Creating commit…")
+            self.run_job(work, finished, "Saving commit and uploading to Doc-Ver…" if upload else "Creating commit…")
+
+    def update_commit_label(self):
+        if self.repo:
+            upload = self.repo.remote_url and self.upload_commit.isChecked()
+            self.commit_btn.setText(("Commit and push to " if upload else "Commit locally to ") + self.repo.active_branch)
 
     def history(self):
         commits = branches.history(service.current_branch(self.repo).head)
@@ -812,7 +856,9 @@ class Window(DesktopActions, QMainWindow):
         self.sync_button.set_value("Fetch origin" if self.repo.remote_url else "Publish repository")
         self.pull_button.setEnabled(bool(self.repo.remote_url))
         self.push_button.setEnabled(bool(self.repo.remote_url))
-        self.commit_btn.setText("Commit to " + self.repo.active_branch)
+        self.upload_button.setEnabled(bool(self.repo.remote_url))
+        self.upload_commit.setVisible(bool(self.repo.remote_url))
+        self.update_commit_label()
         self.commit_list.blockSignals(True)
         self.commit_list.clear()
         for commit in commits:

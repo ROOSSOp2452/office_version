@@ -4,6 +4,7 @@ from django.contrib.auth.models import AbstractUser
 from django.db import models, transaction
 from django.db.models.functions import Lower
 from django.utils.crypto import salted_hmac
+from django.utils import timezone
 
 from folio.models import Repository, Snapshot
 
@@ -22,6 +23,7 @@ class Account(AbstractUser):
     updated_at = models.DateTimeField(auto_now=True)
     session_epoch = models.UUIDField(default=uuid.uuid4)
     picture = models.BinaryField(default=bytes, blank=True)
+    picture_storage = models.JSONField(default=dict, blank=True)
     REQUIRED_FIELDS = ["email", "mobile"]
 
     class Meta:
@@ -32,11 +34,15 @@ class Account(AbstractUser):
 
     @transaction.atomic
     def save(self, *args, **kwargs):
+        old_name = type(self).objects.filter(pk=self.pk).values_list("username", flat=True).first() if self.pk else None
         if kwargs.get("update_fields"):
             kwargs["update_fields"] = set(kwargs["update_fields"]) | {"updated_at"}
         super().save(*args, **kwargs)
         from .namespaces import reserve
         reserve(self, self.username, "account")
+        if old_name and old_name != self.username:
+            from .object_store import rehome_owner
+            rehome_owner(self)
 
     def _get_session_auth_hash(self, secret=None):
         return salted_hmac("user.Account.session", f"{self.password}:{self.session_epoch}",
@@ -104,12 +110,22 @@ class RepositoryVisit(models.Model):
 
 
 class Version(Snapshot):
+    blob = models.ForeignKey("GraphObject", null=True, blank=True, on_delete=models.PROTECT, related_name="versions")
     data = models.BinaryField()
     size = models.PositiveBigIntegerField()
     message = models.CharField(max_length=240)
     author = models.ForeignKey(Account, null=True, on_delete=models.SET_NULL)
     approved_by = models.ForeignKey(Account, null=True, on_delete=models.SET_NULL, related_name="+")
     approved = models.BooleanField(default=False)
+
+    @property
+    def content(self):
+        if self.blob_id:
+            from .object_store import read
+            if self.blob.repository_id != self.file.repository_id or self.blob.digest != self.content_hash:
+                raise ValueError("Document storage reference does not match its repository.")
+            return read(self.blob)
+        return bytes(self.data)
 
 
 class Activity(models.Model):
@@ -166,6 +182,7 @@ class RepositoryGraph(models.Model):
 
 
 class GraphObject(models.Model):
+    uploaded_at = models.DateTimeField(default=timezone.now, editable=False)
     storage_alias = models.CharField(max_length=100,blank=True)
     storage_name = models.TextField(blank=True)
     repository = models.ForeignKey(ManagedRepository, on_delete=models.CASCADE)
@@ -180,6 +197,24 @@ class GraphObject(models.Model):
 class PendingObjectDeletion(models.Model):
     storage_alias = models.CharField(max_length=100)
     storage_name = models.TextField()
+
+
+class PendingUpload(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    account = models.ForeignKey(Account, on_delete=models.CASCADE)
+    repository = models.ForeignKey(ManagedRepository, on_delete=models.CASCADE)
+    descriptor = models.JSONField()
+    expires = models.DateTimeField(db_index=True)
+
+
+class CommitMetadata(models.Model):
+    repository = models.ForeignKey(ManagedRepository, on_delete=models.CASCADE)
+    key = models.CharField(max_length=64)
+    uploaded_by = models.ForeignKey(Account, null=True, on_delete=models.SET_NULL)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["repository", "key"], name="repo_commit_metadata")]
 
 
 class MergeRequest(models.Model):
@@ -199,6 +234,7 @@ class Organization(models.Model):
     email = models.EmailField()
     description = models.TextField(blank=True)
     logo = models.BinaryField(default=bytes, blank=True)
+    logo_storage = models.JSONField(default=dict, blank=True)
     website = models.URLField(blank=True)
     visibility = models.CharField(max_length=8, default="private", choices=[("private", "Private"), ("public", "Public")])
     default_permission = models.CharField(max_length=8, blank=True, default="", choices=[("", "None"), *Collaborator.Role.choices])
@@ -215,10 +251,14 @@ class Organization(models.Model):
 
     @transaction.atomic
     def save(self, *args, **kwargs):
+        old_slug = type(self).objects.filter(pk=self.pk).values_list("slug", flat=True).first() if self.pk else None
         self.slug = self.slug.lower()
         super().save(*args, **kwargs)
         from .namespaces import reserve
         reserve(self, self.slug, "organization")
+        if old_slug and old_slug != self.slug:
+            from .object_store import rehome_owner
+            rehome_owner(self)
 
     def __str__(self):
         return self.name

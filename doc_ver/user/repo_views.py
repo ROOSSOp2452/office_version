@@ -141,14 +141,19 @@ def upload(request, pk):
             current = Version.objects.filter(file__repository=repo, file__file_path=draft["name"].casefold()).order_by("-pk").first()
             if (current.pk if current else 0) != draft["base"]:
                 raise ValidationError("The workbook changed during review. Upload and review it again.")
-            before = bytes(current.data) if current else None
-            after = base64.b64decode(draft["data"])
+            before = bytes(current.content) if current else None
+            from . import object_store
+            after = (object_store.read_draft(draft["upload_id"], repo, request.user) if draft.get("upload_id")
+                     else base64.b64decode(draft["data"]))
             rows = excel.compare(before, after)
             indices = json.loads(request.POST.get("selected", "[]"))
             if not isinstance(indices, list) or any(type(i) is not int or not 0 <= i < len(rows) for i in indices):
                 raise ValueError("Invalid Excel selection.")
             data = excel.select(before, after, [rows[i] for i in indices])
             service.commit(request.user, pk, draft["name"], data, draft["message"], draft["base"])
+            if draft.get("upload_id"):
+                from .models import PendingUpload
+                PendingUpload.objects.filter(pk=draft["upload_id"], account=request.user, repository=repo).delete()
             del request.session["excel_draft"]
             return redirect("repository", pk=pk)
         file = request.FILES.get("document")
@@ -162,11 +167,16 @@ def upload(request, pk):
             data = file.read(settings.DOCUMENT_BYTES+1)
             validate_package(name, data)
             previous = Version.objects.filter(file__repository=repo, file__file_path=name.casefold()).order_by("-pk").first()
-            before = bytes(previous.data) if previous else None
+            before = bytes(previous.content) if previous else None
             token = secrets.token_urlsafe(24)
-            request.session["excel_draft"] = dict(token=token, repo=pk, name=name,
-                data=base64.b64encode(data).decode(), base=previous.pk if previous else 0,
-                message=request.POST.get("message", ""))
+            draft = dict(token=token, repo=pk, name=name, base=previous.pk if previous else 0,
+                         message=request.POST.get("message", ""))
+            if getattr(settings, "OBJECT_STORAGE_PRIMARY", False):
+                from .object_store import save_draft
+                draft["upload_id"] = str(save_draft(repo, request.user, data).pk)
+            else:
+                draft["data"] = base64.b64encode(data).decode()
+            request.session["excel_draft"] = draft
             return render(request, "dashboard/excel.html", dict(repo=repo, title="Review " + name,
                 excel=dict(before=excel.preview(before), after=excel.preview(data), changes=excel.compare(before, data)), excel_upload=token))
         service.commit(request.user, pk, (request.POST.get("folder", "").strip() + "/" if request.POST.get("folder", "").strip() else "") + file.name, file.read(settings.DOCUMENT_BYTES+1), request.POST.get("message", ""))
@@ -175,6 +185,7 @@ def upload(request, pk):
     return redirect("repository", pk=pk)
 
 
+@login_required
 def history(request, pk, file_id):
     repo = service.access(request.user, pk)
     file = get_object_or_404(TrackedFile, repository=repo, pk=file_id)
@@ -186,10 +197,12 @@ def history(request, pk, file_id):
 
 
 def download_response(version):
-    return FileResponse(BytesIO(bytes(version.data)), as_attachment=True, filename=version.file.file_name.rsplit('/', 1)[-1],
+    return FileResponse(BytesIO(bytes(version.content)), as_attachment=True, filename=version.file.file_name.rsplit('/', 1)[-1],
                         content_type="application/octet-stream")
 
 
+@login_required
+@never_cache
 @require_http_methods(["GET", "POST"])
 def version_action(request, pk, version_id, action):
     if action not in ("download", "changes", "restore", "restore-selected", "approve", "delete", "merge"):
@@ -202,16 +215,16 @@ def version_action(request, pk, version_id, action):
         return download_response(version)
     if action == "changes":
         previous = Version.objects.filter(file_id=file_id, pk__lt=version_id).order_by("-pk").first()
-        before = previous.data if previous else None
+        before = previous.content if previous else None
         if version.file.file_name.lower().endswith((".xlsx", ".xlsm")):
             from folio import excel
             head = Version.objects.filter(file_id=file_id).order_by("-pk").first()
             return render(request, "dashboard/excel.html", dict(repo=repo, title=version.file.file_name,
-                excel=dict(before=excel.preview(before), after=excel.preview(version.data), changes=excel.compare(before, version.data)),
+                excel=dict(before=excel.preview(before), after=excel.preview(version.content), changes=excel.compare(before, version.content)),
                 expected=head.pk, excel_restore=reverse("version_action", args=[pk, version_id, "restore-selected"]) if service.can_write(request.user, repo) else ""))
-        changes = diff(before, version.data)
+        changes = diff(before, version.content)
         return render(request, "dashboard/changes.html", {"title": "Document changes", "repo": repo, "version": version,
-                      "changes": changes, "text_changes": text_changes(before, version.data, changes)})
+                      "changes": changes, "text_changes": text_changes(before, version.content, changes)})
     if request.method != "POST":
         from django.http import HttpResponseNotAllowed
         return HttpResponseNotAllowed(["POST"])
@@ -238,7 +251,7 @@ def version_action(request, pk, version_id, action):
                 service.record(request.user, repo, "Approved document changes")
         else:
             try:
-                data = version.data
+                data = version.content
                 base = None
                 if action == "restore-selected":
                     from folio import excel
@@ -246,12 +259,12 @@ def version_action(request, pk, version_id, action):
                     if str(head.pk) != request.POST.get("expected"):
                         raise ValidationError("The workbook changed. Refresh the comparison before restoring.")
                     previous = Version.objects.filter(file_id=file_id, pk__lt=version_id).order_by("-pk").first()
-                    rows = excel.compare(previous.data if previous else None, version.data)
+                    rows = excel.compare(previous.content if previous else None, version.content)
                     indices = json.loads(request.POST.get("selected", "[]"))
                     if not isinstance(indices, list) or any(type(i) is not int or not 0 <= i < len(rows) for i in indices):
                         raise ValueError("Invalid Excel selection.")
                     wanted = {(rows[i][1], rows[i][2]) for i in indices}
-                    delta = excel.compare(head.data, version.data)
+                    delta = excel.compare(head.content, version.content)
                     chosen = [r for r in delta if (r[1], r[2]) in wanted]
                     if request.POST.get("scope"):
                         from openpyxl.utils import range_boundaries
@@ -265,7 +278,7 @@ def version_action(request, pk, version_id, action):
                         chosen = excel.scoped_changes(delta, scope, request.POST.get("sheet"), ranges)
                     if not chosen:
                         raise ValidationError("The selected cells already match this version.")
-                    data = excel.select(head.data, version.data, chosen)
+                    data = excel.select(head.content, version.content, chosen)
                     base = head.pk
                 if action == "merge":
                     upload = request.FILES.get("document")

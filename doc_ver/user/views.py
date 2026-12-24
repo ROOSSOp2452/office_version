@@ -128,8 +128,8 @@ def settings_page(request):
                 messages.success(request, "Contact verified and updated.")
             elif action == "picture":
                 from .pictures import thumbnail
-                request.user.picture = thumbnail(request.FILES.get("picture"))
-                request.user.save(update_fields=["picture"])
+                from .object_store import save_image
+                save_image(request.user, "picture", thumbnail(request.FILES.get("picture")))
                 messages.success(request, "Profile picture updated.")
             if (not form.is_bound or not form.errors) and (not profile.is_bound or not profile.errors):
                 return redirect("settings")
@@ -143,9 +143,10 @@ def settings_page(request):
 @login_required
 @never_cache
 def picture(request):
-    if not request.user.picture:
+    from .object_store import read_image
+    if not request.user.picture and not request.user.picture_storage:
         return redirect(static("user/default-profile.svg"))
-    return HttpResponse(bytes(request.user.picture), content_type="image/png")
+    return HttpResponse(read_image(request.user, "picture"), content_type="image/png")
 
 
 @login_required

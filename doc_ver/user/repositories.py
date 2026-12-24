@@ -181,7 +181,11 @@ def commit(account, pk, name, data, message, base=None, action=None, update_grap
     file.status = "Tracked"
     file.current_hash = digest
     file.save()
-    version = Version.objects.create(file=file, snapshot_path="", content_hash=digest, data=data,
+    blob = None
+    if getattr(settings, "OBJECT_STORAGE_PRIMARY", False):
+        from .object_store import persist
+        blob = persist(repo, digest, data)
+    version = Version.objects.create(file=file, snapshot_path="", content_hash=digest, data=b"" if blob else data, blob=blob,
                                      size=size, author=account, message=message or "Document update")
     repo.save(update_fields=["updated"])
     record(account, repo, action or ("Committed new version" if head else "Uploaded document"))
@@ -208,7 +212,7 @@ def remove_working_file(account, pk, name, base, update_graph=True):
     record(account, repo, "Committed document removal")
     if update_graph:
         from .graph import web_change
-        web_change(repo, "Remove " + name, repo.updated)
+        web_change(repo, "Remove " + name, repo.updated, uploader=account.pk)
 
 
 @transaction.atomic

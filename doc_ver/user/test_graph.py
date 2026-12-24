@@ -176,6 +176,13 @@ class GraphIntegration(TestCase):
             path.write_bytes(document("First"))
             local = service.initialize(root)
             graph_sync.synchronize(local, api, "Push")
+            page = self.client.get(reverse("repository", args=[self.repo.pk]))
+            self.assertContains(page, "Report.docx")
+            self.assertEqual(page.context["document_count"], 1)
+            self.assertGreater(page.context["version_count"], 0)
+            from .models import GraphObject, Version
+            self.assertTrue(GraphObject.objects.filter(repository=self.repo).exists())
+            self.assertEqual(bytes(Version.objects.get(file__repository=self.repo).data), path.read_bytes())
             branches.create(local, "edit")
             branches.checkout(local, "edit")
             path.write_bytes(document("Second"))
@@ -196,6 +203,9 @@ class GraphIntegration(TestCase):
                 clone = graph_sync.clone(dest, api.url)
             self.assertEqual((dest / path.name).read_bytes(), path.read_bytes())
             self.assertEqual(clone.branch_set.count(), 2)
+            self.assertEqual(bytes(Version.objects.filter(file__repository=self.repo).latest("pk").data), path.read_bytes())
+            self.assertEqual(len(branches.history(service.current_branch(clone).head)),
+                             len(branches.history(service.current_branch(local).head)))
             path.write_bytes(document("Third"))
             service.record(local, "Third edit")
             graph_sync.synchronize(local, api, "Push")

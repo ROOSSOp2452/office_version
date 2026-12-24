@@ -244,8 +244,8 @@ def dashboard(request, org_id=None, repo_id=None, section=None):
                 if request.POST.get("action") == "organization.logo":
                     org = service.org_access(request.user, org_id, manage=True)
                     from .pictures import thumbnail
-                    org.logo = thumbnail(request.FILES.get("logo"))
-                    org.save(update_fields=["logo", "updated"])
+                    from .object_store import save_image
+                    save_image(org, "logo", thumbnail(request.FILES.get("logo")))
                     result = {"ok": True}
                 else:
                     result = dispatch(request.user, request.POST.get("action"), request.POST, org_id, repo_id)
@@ -286,8 +286,10 @@ def namespace_repository(request, namespace, name):
     return detail(request, repo.pk)
 
 
+@login_required
 def organization_logo(request, org_id):
     org = service.org_access(request.user, org_id)
-    if not org.logo:
+    from .object_store import read_image
+    if not org.logo and not org.logo_storage:
         raise Http404
-    return HttpResponse(bytes(org.logo), content_type="image/png")
+    return HttpResponse(read_image(org, "logo"), content_type="image/png")

@@ -33,7 +33,13 @@
 .coverage
 htmlcov/
 /doc_ver/folio/migrations
-/doc_ver/user/migrations
-/doc_ver/user/migrations
-doc_ver/user/migrations/0012_repository_clone_identity.py
 /doc_ver/folio
+/doc_ver/user/migrations
+
+# Versioned schema is required for clean deployments, including B2 migration dependencies.
+!/doc_ver/folio/
+/doc_ver/folio/*
+!/doc_ver/folio/migrations/
+!/doc_ver/folio/migrations/*.py
+!/doc_ver/user/migrations/
+!/doc_ver/user/migrations/*.py

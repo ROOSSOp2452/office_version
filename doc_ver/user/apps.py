@@ -6,3 +6,4 @@ class UserConfig(AppConfig):
 
     def ready(self):
         from . import object_store
+        from . import storage_checks

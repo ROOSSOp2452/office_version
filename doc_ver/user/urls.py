@@ -4,7 +4,10 @@ from . import copies, api, repo_views as repos, views
 
 from . import desktop_auth, graph, reviews, collaboration_views as collaboration
 from . import clone as cloning
+from . import file_api
 urlpatterns = [
+    path("repositories/<int:pk>/branch-files/", file_api.branch_file_action, name="branch_file_action"),
+    path("api/repositories/<int:pk>/files/", file_api.files, name="branch_files"),
     path('api/clone/resolve/', cloning.resolve, name='clone_resolve'),
     path('api/repositories/<int:pk>/resolve/', cloning.resolve, name='clone_resolve_identity'),
     path('<str:namespace>/<str:name>.docver', cloning.landing, name='canonical_clone'),

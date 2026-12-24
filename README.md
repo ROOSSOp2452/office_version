@@ -24,6 +24,9 @@ Builder tags are `docver-builder:<full_source_commit>` and containers select `BU
 
 For a fresh Ubuntu 24.04 host, follow [production deployment](docs/ubuntu-production.md).
 
+For private per-user Backblaze B2 document storage, branch file APIs, migration
+and recovery, follow [B2 storage setup](docs/backblaze-b2.md).
+
 See [Ubuntu deployment and operations](docs/self-hosted-releases.md) for setup,
 signing, builds, acceptance testing, rollback, retention and troubleshooting.
 See [existing application documentation](doc_ver/README.md) for document workflows.

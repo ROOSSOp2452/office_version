@@ -13,6 +13,68 @@ from folio.window import Window
 
 
 class Desktop(unittest.TestCase):
+    def test_commit_upload_success_failure_and_local_only(self):
+        from django.db import transaction
+        from folio import service
+
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        app = QApplication.instance() or QApplication([])
+        call_command("migrate", verbosity=0)
+
+        def run_job(window, work, done, label, modal=True):
+            done(work())
+
+        for mode in ("upload", "failed_upload", "local"):
+            with self.subTest(mode=mode), TemporaryDirectory() as temp, transaction.atomic():
+                root = Path(temp) / "documents"
+                root.mkdir()
+                repo = service.initialize(root)
+                repo.remote_url = "https://docver.test/api/repositories/1/"
+                repo.save(update_fields=["remote_url"])
+                prefs = QSettings(str(Path(temp) / "prefs.ini"), QSettings.Format.IniFormat)
+                prefs.setValue("server", "https://docver.test")
+                with patch("folio.window.QSettings", return_value=prefs), \
+                     patch("folio.actions.session.saved_identity", return_value={}), \
+                     patch.object(Window, "run_job", run_job), \
+                     patch("folio.window.graph_sync.client") as client, \
+                     patch("folio.window.graph_sync.synchronize") as push, \
+                     patch.object(QMessageBox, "warning") as warning:
+                    window = Window()
+                    window.timer.stop()
+                    try:
+                        window.reload_repos(repo.pk)
+                        content = doc("Shared document")
+                        (root / "Shared.docx").write_bytes(content)
+                        window.scanned(service.scan(window.repo))
+                        window.message.setText("Share document")
+                        self.assertTrue(window.upload_commit.isChecked())
+                        self.assertEqual(window.commit_btn.text(), "Commit and push to main")
+                        if mode == "local":
+                            window.upload_commit.setChecked(False)
+                        if mode == "failed_upload":
+                            push.side_effect = ValueError("Remote branch has changes. Pull or merge before pushing.")
+                        window.commit()
+                        head = service.current_branch(window.repo).head
+                        self.assertEqual(head.commit_message, "Share document")
+                        self.assertIn("Shared.docx", service.manifest(head))
+                        self.assertEqual((root / "Shared.docx").read_bytes(), content)
+                        self.assertEqual(window.message.text(), "")
+                        if mode == "local":
+                            client.assert_not_called()
+                            push.assert_not_called()
+                            self.assertIn("saved locally", window.status.text())
+                        else:
+                            push.assert_called_once_with(window.repo, client.return_value, "Push")
+                            if mode == "failed_upload":
+                                warning.assert_called_once()
+                                self.assertIn("do not need to commit again", window.status.text())
+                            else:
+                                warning.assert_not_called()
+                                self.assertIn("uploaded to Doc-Ver", window.status.text())
+                    finally:
+                        window.close()
+                        transaction.set_rollback(True)
+
     def test_checking_a_line_updates_file_selection(self):
         from PySide6.QtCore import Qt
         from folio.window import Comparison

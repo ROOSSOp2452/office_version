@@ -27,7 +27,7 @@ def archive(request, pk):
     stream = BytesIO()
     with ZipFile(stream, "w") as bundle:
         for version in versions.filter(pk__in=latest).select_related("file").iterator():
-            bundle.writestr(version.file.file_name, bytes(version.data))
+            bundle.writestr(version.file.file_name, version.content)
     stream.seek(0)
     return FileResponse(stream, as_attachment=True, filename=f"repository-{pk}.zip")
 
@@ -51,12 +51,15 @@ def copy_repository(account, pk, name):
         target = TrackedFile.objects.create(repository=repo, file_name=file.file_name, file_path=file.file_path,
             current_hash=file.current_hash, status=file.status)
         for original in versions.filter(file=file).order_by("pk").iterator(chunk_size=1):
+            blob = object_store.persist(repo, original.content_hash, original.content) if getattr(settings, "OBJECT_STORAGE_PRIMARY", False) else None
             copied = Version.objects.create(file=target, content_hash=original.content_hash, size=original.size,
-                author=original.author, message=original.message, data=original.data, approved=original.approved,
+                author=original.author, message=original.message, data=b"" if blob else original.content, blob=blob, approved=original.approved,
                 approved_by=original.approved_by)
             Version.objects.filter(pk=copied.pk).update(created_at=original.created_at)
     if graph:
         RepositoryGraph.objects.create(repository=repo, nodes=graph.nodes, refs=graph.refs)
+        from .models import CommitMetadata
+        CommitMetadata.objects.bulk_create([CommitMetadata(repository=repo, key=key, uploaded_by=account) for key in graph.nodes])
         for obj in GraphObject.objects.filter(repository=source).iterator(chunk_size=1):
             object_store.persist(repo, obj.digest, object_store.read(obj))
     return repo

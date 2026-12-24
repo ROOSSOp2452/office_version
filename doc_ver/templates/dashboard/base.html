@@ -31,7 +31,7 @@
 <a class="folio-topbar-control folio-alerts" href="{% url 'collaboration' %}#invitations" aria-label="Invitations: {{ pending_invitation_count }}; notifications: {{ unread_notification_count }}" title="Invitations: {{ pending_invitation_count }}; notifications: {{ unread_notification_count }}"><i data-lucide="bell" aria-hidden="true"></i>{% if pending_invitation_count or unread_notification_count %}<span class="folio-alert-dot" aria-hidden="true"></span>{% endif %}</a>
 <div class="dropdown folio-account">
 <button type="button" class="folio-topbar-control folio-account-toggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Account menu for {{ user.username }}">
-{% if user.picture %}<img class="folio-avatar" src="{% url 'picture' %}" alt="" width="30" height="30">{% else %}<span class="folio-avatar" aria-hidden="true">{{ user.username|first|upper }}</span>{% endif %}<span class="folio-account-name">{{ user.username }}</span><i data-lucide="chevron-down" aria-hidden="true"></i>
+{% if user.picture or user.picture_storage %}<img class="folio-avatar" src="{% url 'picture' %}" alt="" width="30" height="30">{% else %}<span class="folio-avatar" aria-hidden="true">{{ user.username|first|upper }}</span>{% endif %}<span class="folio-account-name">{{ user.username }}</span><i data-lucide="chevron-down" aria-hidden="true"></i>
 </button>
 <div class="dropdown-menu dropdown-menu-end folio-account-menu">
 <div class="dropdown-header">{{ user.username }}</div>

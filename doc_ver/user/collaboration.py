@@ -324,6 +324,8 @@ def accept_transfer(actor, item):
     if not org and repo.visibility == "internal":
         repo.visibility = "private"
     repo.save()
+    from .object_store import rehome_repository
+    rehome_repository(repo)
     TeamRepositoryPermission.objects.filter(repository=repo).delete()
     RepositoryInvitation.objects.filter(repository=repo, status="pending").update(status="cancelled")
     log(actor, "repository.transferred", org, repo, previous=previous,
