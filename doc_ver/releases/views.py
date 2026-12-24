@@ -62,6 +62,27 @@ def download(request, platform="windows", version=None):
     return response
 
 
+@manager_required
+@require_safe
+def draft_download(request, artifact_id):
+    artifact = get_object_or_404(ReleaseArtifact.objects.select_related("release"), pk=artifact_id,
+                                 release__status="draft")
+    try:
+        services.verify(artifact)
+    except (ValidationError, OSError):
+        raise Http404("Draft artifact is unavailable or failed checksum verification.")
+    if request.method == "GET":
+        with transaction.atomic():
+            ReleaseArtifact.objects.filter(pk=artifact.pk).update(download_count=F("download_count") + 1)
+            DownloadLog.objects.create(artifact=artifact, user=request.user)
+    response = HttpResponse(content_type="application/octet-stream")
+    response["X-Accel-Redirect"] = "/_releases/" + artifact.relative_path
+    response["Content-Disposition"] = f'attachment; filename="{artifact.filename}"'
+    response["Cache-Control"] = "private, no-store"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 @require_safe
 def latest(request):
     if request.GET.get("architecture", "x64") != "x64":
@@ -110,7 +131,7 @@ def detail(request, pk):
                 artifact.save()
                 services.audit(release, request.user, "native_validation", f"{artifact.platform}: {notes}")
             elif action in ("publish", "rollback"):
-                services.publish(release, request.user)
+                services.publish(release, request.user, request.POST.get("channel") or None)
             elif action == "unpublish":
                 services.unpublish(release, request.user)
             elif action == "delete":

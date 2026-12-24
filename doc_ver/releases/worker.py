@@ -255,7 +255,10 @@ def run_operation(operation):
         if not operation.release_id or operation.action not in ("publish", "delete"):
             raise ValidationError("Invalid release operation.")
         action = services.publish if operation.action == "publish" else services.delete_release
-        action(operation.release, operation.requested_by)
+        if operation.action == "publish":
+            action(operation.release, operation.requested_by, channel=operation.target_channel or None)
+        else:
+            action(operation.release, operation.requested_by)
         status, error = "succeeded", ""
     except Exception as exc:
         status, error = "failed", str(exc)[:8000]

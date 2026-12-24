@@ -84,6 +84,7 @@ class ReleaseOperation(models.Model):
     """Filesystem mutations requested by the web service, executed by the worker."""
     release = models.ForeignKey(ApplicationRelease, null=True, on_delete=models.SET_NULL, related_name="operations")
     action = models.CharField(max_length=12, choices=[("publish", "Publish"), ("delete", "Delete")])
+    target_channel = models.CharField(max_length=8, choices=[("", "Current channel"), ("stable", "Stable"), ("beta", "Beta"), ("alpha", "Alpha")], blank=True, default="")
     status = models.CharField(max_length=12, choices=STATES, default="queued", db_index=True)
     requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     created_at = models.DateTimeField(auto_now_add=True)

@@ -16,6 +16,8 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.test import TestCase, SimpleTestCase, Client
 from django.utils import timezone
+from django.core.management import call_command
+from django.core.management.base import CommandError
 
 from .models import ApplicationRelease, ReleaseArtifact, BuildJob, DownloadLog, ReleaseOperation
 from . import services, worker
@@ -89,6 +91,91 @@ class ReleaseTests(TestCase):
         self.release.refresh_from_db()
         self.assertEqual(operation.status, "succeeded", operation.error)
         self.assertEqual(self.release.status, "published")
+
+    def test_alpha_beta_publish_without_native_validation_and_stable_requires_it(self):
+        for channel, version in (("alpha", "2.1.0-alpha.1"), ("beta", "2.1.0-beta.1")):
+            release = ApplicationRelease.objects.create(version=version, title=version, channel=channel)
+            artifact = self.artifact(release, accepted=False)
+            services.publish(release)
+            release.refresh_from_db()
+            self.assertEqual(release.status, "published")
+            self.assertEqual(release.channel, channel)
+            self.assertEqual(self.client.get("/api/releases/latest/?platform=linux").status_code, 404)
+            self.assertEqual(self.client.get(f"/api/releases/latest/?platform=linux&channel={channel}").status_code, 200)
+        release = ApplicationRelease.objects.create(version="2.2.0", title="Stable")
+        self.artifact(release, accepted=False)
+        with self.assertRaises(ValidationError):
+            services.publish(release)
+
+    def test_beta_promotion_reuses_artifact_and_requires_native_validation(self):
+        self.release.channel = "beta"
+        self.release.save()
+        artifact = self.artifact(self.release, accepted=False)
+        services.publish(self.release)
+        with self.assertRaises(ValidationError):
+            services.publish(self.release, channel="stable")
+        artifact.validated_at, artifact.validation_notes = timezone.now(), "Linux native workflow passed"
+        artifact.save()
+        services.publish(self.release, channel="stable")
+        self.release.refresh_from_db()
+        self.assertEqual(self.release.channel, "stable")
+        self.assertEqual(self.release.artifacts.get().pk, artifact.pk)
+        self.assertEqual(self.client.get("/api/releases/latest/?platform=linux").status_code, 200)
+
+    def test_queued_beta_promotion_changes_channel_only_after_worker_publish(self):
+        self.release.channel = "beta"
+        self.release.save()
+        artifact = self.artifact(self.release)
+        services.publish(self.release)
+        with self.settings(RELEASE_WRITE_ENABLED=False):
+            operation = services.publish(self.release, channel="stable")
+        self.release.refresh_from_db()
+        self.assertEqual(self.release.channel, "beta")
+        self.assertEqual(operation.target_channel, "stable")
+        worker.run_operation(operation)
+        self.release.refresh_from_db()
+        self.assertEqual(self.release.channel, "stable")
+        self.assertEqual(self.release.artifacts.get().pk, artifact.pk)
+
+    def test_draft_download_is_admin_only_and_checksum_verified(self):
+        artifact = self.artifact(accepted=False)
+        url = f"/dashboard/releases/artifacts/{artifact.pk}/download/"
+        self.assertEqual(self.client.get(url).status_code, 302)
+        regular = get_user_model().objects.create_user(username="draft-reader", email="reader@example.com", mobile="+15555550103")
+        self.client.force_login(regular)
+        self.assertEqual(self.client.get(url).status_code, 302)
+        self.client.force_login(self.admin)
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["X-Accel-Redirect"], "/_releases/" + artifact.relative_path)
+        services.release_path(artifact.relative_path).write_bytes(b"tampered")
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_failed_publish_operation_is_reported_in_release_status(self):
+        artifact = self.artifact()
+        with self.settings(RELEASE_WRITE_ENABLED=False):
+            operation = services.publish(self.release)
+        with self.settings(RELEASE_WRITE_ENABLED=True), patch.object(services, "publish", side_effect=RuntimeError("signer unavailable")):
+            worker.run_operation(operation)
+        operation.refresh_from_db()
+        self.assertEqual(operation.status, "failed")
+        self.assertIn("signer unavailable", operation.error)
+        output = io.StringIO()
+        call_command("release", "status", self.release.version, stdout=output)
+        self.assertIn("signer unavailable", output.getvalue())
+
+    def test_cli_channel_applies_to_existing_release_and_status(self):
+        self.release.channel = "alpha"
+        self.release.save()
+        self.artifact(accepted=False)
+        output = io.StringIO()
+        call_command("release", "publish", self.release.version, "--channel", "beta", stdout=output)
+        self.release.refresh_from_db()
+        self.assertEqual(self.release.channel, "beta")
+        self.assertIn("recorded", output.getvalue())
+        output = io.StringIO()
+        call_command("release", "status", self.release.version, stdout=output)
+        self.assertIn("channel beta", output.getvalue())
 
     def test_web_deletion_is_worker_owned(self):
         artifact = self.artifact()

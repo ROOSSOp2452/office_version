@@ -140,23 +140,32 @@ def signing_key_digest():
     return hashlib.sha256(key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).hexdigest()
 
 
-def queue_operation(release, action, actor):
+def queue_operation(release, action, actor, target_channel=None):
     if actor is not None and not (actor.is_active and actor.is_staff and actor.has_perm("releases.change_applicationrelease")):
         raise ValidationError("Only release administrators can request release operations.")
     if release.operations.filter(status__in=["queued", "running"]).exists():
         raise ValidationError("A release operation is already pending.")
-    operation = ReleaseOperation.objects.create(release=release, action=action, requested_by=actor)
+    operation = ReleaseOperation.objects.create(release=release, action=action, target_channel=target_channel or "", requested_by=actor)
     audit(release, actor, action + "_queued", f"Operation {operation.pk}")
     return operation
 
 
 @transaction.atomic
-def publish(release, actor=None):
+def publish(release, actor=None, channel=None):
     # Serialize latest transitions using the existing channel rows, in a stable order.
     list(ApplicationRelease.objects.select_for_update().order_by("pk"))
     release.refresh_from_db()
+    if channel is not None:
+        if channel not in ("stable", "beta", "alpha"):
+            raise ValidationError("Choose stable, beta, or alpha.")
+        # Changing the channel changes update eligibility and the signed manifest.
+        # Stable validation is checked below before any publication write occurs.
     if not settings.RELEASE_WRITE_ENABLED:
-        return queue_operation(release, "publish", actor)
+        if channel == "stable" and any(not a.validated_at or not a.validation_notes for a in release.artifacts.all()):
+            raise ValidationError("Record native OS acceptance results for every artifact first.")
+        return queue_operation(release, "publish", actor, channel)
+    if channel is not None:
+        release.channel = channel
     artifacts = list(release.artifacts.all())
     if not artifacts or release.jobs.filter(status__in=["queued", "running", "failed", "cancelled"]).exclude(
         platform__in=[a.platform for a in artifacts]).exists() or release.jobs.filter(status__in=["queued", "running"]).exists():

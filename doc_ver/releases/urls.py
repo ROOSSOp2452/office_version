@@ -11,4 +11,5 @@ urlpatterns = [
     path("dashboard/releases/", views.dashboard, name="release_dashboard"),
     path("dashboard/releases/<int:pk>/", views.detail, name="release_detail"),
     path("dashboard/releases/jobs/<int:pk>/logs/", views.logs, name="release_logs"),
+    path("dashboard/releases/artifacts/<int:artifact_id>/download/", views.draft_download, name="release_draft_download"),
 ]
