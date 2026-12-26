@@ -113,12 +113,12 @@ Run desktop suites in separate processes to isolate their SQLite fixtures. The l
 
 | Setting or environment variable | Purpose |
 |---|---|
-| `DJANGO_SECRET_KEY` | Set a persistent secret shared by the web service and scheduled jobs in deployment. Local development creates a Git-ignored `.folio-secret`. |
+| `DJANGO_SECRET_KEY` | Set a persistent secret in the process environment; the local `.env` is the operator-managed source. Share the production signing key through the existing service environment files. |
 | `DJANGO_ALLOWED_HOSTS`, `DJANGO_DEBUG` | Comma-separated service hostnames and optional development debug mode. |
 | `FOLIO_HTTPS=1` | Enable secure session and CSRF cookies when serving over HTTPS. The desktop accepts HTTP only for loopback. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_TLS`, `DEFAULT_FROM_EMAIL` | SMTP delivery for reset links and contact verification. Set TLS to `1` for STARTTLS. |
 | `FOLIO_SMS_GATEWAY_URL`, `FOLIO_SMS_GATEWAY_TOKEN` | HTTPS endpoint receiving a JSON object with `to` and `message` and a bearer authorization header. A successful gateway returns HTTP 2xx. |
-| `FOLIO_SMS_SENDER` | Optional dotted Python callable accepting the normalized destination and a six-digit code for a provider with another API. |
+| `FOLIO_SMS_SENDER` | Set to `user.sms.deliver` to use the configured HTTPS gateway, or to another dotted callable for a different provider. |
 | `REPOSITORY_LIMIT`, `DOCUMENT_BYTES`, `REPOSITORY_BYTES`, `ACCOUNT_BYTES` | Django settings for slot and byte limits. Defaults are 10 repositories, 10 MiB per logical file across versions, 20 MiB per repository and 200 MiB per owner. |
 | `FOLIO_TEST_DATABASE` | Disposable SQLite test path for exercising concurrent writers. The test runner deletes this database. |
 

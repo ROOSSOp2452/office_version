@@ -93,7 +93,7 @@ def main():
     if not web.exists():
         shared = dict(DJANGO_SECRET_KEY=secrets.token_urlsafe(64), DJANGO_DEBUG="0",
             DJANGO_ALLOWED_HOSTS="doc-ver.roosso.website", CSRF_TRUSTED_ORIGINS="https://doc-ver.roosso.website",
-            FOLIO_HTTPS="1", DOCVER_TRUST_PROXY="1", SECURE_HSTS_SECONDS="3600",
+            FOLIO_HTTPS="1", SECURE_HSTS_SECONDS="3600",
             DOCVER_SQLITE_PATH=str(DATABASE),
             DOCVER_INTERNAL_STORAGE="/opt/docver/data/internal-history", DOCVER_MEDIA_ROOT="/opt/docver/data/media",
             DOCVER_STATIC_ROOT="/opt/docver/data/static", FOLIO_GRAPH_STORAGE_DIR="/opt/docver/data/graphs",

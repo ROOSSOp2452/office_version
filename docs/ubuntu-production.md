@@ -87,7 +87,7 @@ Use `.env.example` as the variable inventory, not as a replacement for these fil
 | `DJANGO_DEBUG` | `0` |
 | `DJANGO_ALLOWED_HOSTS` | `doc-ver.roosso.website` |
 | `CSRF_TRUSTED_ORIGINS`, `DOCVER_SERVER_URL` | `https://doc-ver.roosso.website` |
-| `FOLIO_HTTPS`, `DOCVER_TRUST_PROXY` | `1`; Nginx replaces forwarded headers |
+| `FOLIO_HTTPS` | `1`; Nginx replaces forwarded headers |
 | `RELEASE_SOURCE_COMMIT`, `BUILD_IMAGE` | Initially empty; select only after preparation |
 | `RELEASE_REQUIRE_SIGNATURE` | `1` |
 | `RELEASE_SIGNING_KEY` | Worker environment only; `/opt/docver/secrets/release-signing.pem` |
