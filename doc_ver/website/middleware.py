@@ -11,7 +11,7 @@ class SearchIndexMiddleware:
     def __call__(self, request):
         response = self.get_response(request)
         match = getattr(request, "resolver_match", None)
-        if (response.status_code >= 400 or request.method != "GET" or not match
+        if (response.status_code >= 400 or request.method not in ("GET", "HEAD") or not match
                 or match.url_name not in self.INDEXABLE_NAMES):
             response["X-Robots-Tag"] = "noindex, nofollow"
         return response
