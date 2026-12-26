@@ -3,9 +3,12 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ title }}</title><meta name="description" content="{{ description }}">
 <link rel="canonical" href="{{ canonical }}">
+{% if robots %}<meta name="robots" content="{{ robots }}">{% endif %}
 <meta property="og:type" content="website"><meta property="og:site_name" content="Doc-Ver">
-<meta property="og:title" content="{{ title }}"><meta property="og:description" content="{{ description }}"><meta property="og:url" content="{{ canonical }}">
-<meta name="twitter:card" content="summary"><meta name="twitter:title" content="{{ title }}"><meta name="twitter:description" content="{{ description }}">
+<meta property="og:title" content="{{ og_title|default:title }}"><meta property="og:description" content="{{ og_description|default:description }}"><meta property="og:url" content="{{ canonical }}">
+{% if og_image %}<meta property="og:image" content="{{ og_image }}"><meta property="og:image:alt" content="{{ og_image_alt|default:'Doc-Ver document version control' }}">{% endif %}
+<meta name="twitter:card" content="{% if og_image %}summary_large_image{% else %}summary{% endif %}"><meta name="twitter:title" content="{{ og_title|default:title }}"><meta name="twitter:description" content="{{ og_description|default:description }}">
+{% if og_image %}<meta name="twitter:image" content="{{ og_image }}">{% endif %}
 <script type="application/ld+json">{{ schema|safe }}</script>
 <style>
 :root{--ink:#153d37;--green:#17664e;--dim:#4c645e;--line:#cfdcd4;--wash:#edf4ec;--paper:#fafbf6;font-family:Inter,"Segoe UI",Arial,sans-serif;color:var(--ink);background:var(--paper);line-height:1.55}
@@ -25,6 +28,7 @@ h1,h2,h3,p,figure{margin:0}h1,h2{font-family:Georgia,"Times New Roman",serif;fon
 <a {% if active == 'home' %}aria-current="page"{% endif %} href="{% url 'home' %}">Home</a>
 <a {% if active == 'about' %}aria-current="page"{% endif %} href="{% url 'about' %}">About Us</a>
 <a {% if active == 'contact' %}aria-current="page"{% endif %} href="{% url 'contact' %}">Contact Us</a>
+<a {% if active == 'features' %}aria-current="page"{% endif %} href="{% url 'document_version_control' %}">Features</a>
 <a class="push" href="{% url 'desktop_download_select' %}">Download Desktop App</a>
 {% if user.is_authenticated %}<a class="button" href="{% url 'dashboard' %}">Dashboard</a>{% else %}<a href="{% url 'login' %}">Login</a><a class="button" href="{% url 'register' %}">Sign Up</a>{% endif %}
 </nav></div></header>

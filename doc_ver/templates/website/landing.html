@@ -1,0 +1,6 @@
+{% extends "website/base.html" %}
+{% block content %}
+<section class="band section"><div class="wrap"><nav aria-label="Breadcrumb"><a href="{% url 'home' %}">Home</a> / Features</nav><p class="kicker">Doc-Ver features</p><h1>{{ heading }}</h1><p class="lead">{{ intro }}</p><div class="actions" style="margin-top:18px"><a class="button" href="{% url 'desktop_download_select' %}">Download Doc-Ver</a><a class="button light" href="{% url 'home' %}#workflow">How it works</a></div></div></section>
+<section class="wrap section"><div class="features" style="display:block">{% for heading, body in sections %}<article style="padding-block:20px"><h2>{{ heading }}</h2><p class="lead">{{ body }}</p></article>{% endfor %}</div></section>
+<section class="band section"><div class="wrap"><h2>Explore related topics</h2><div class="features">{% for key, item in related.items %}{% if key != request.resolver_match.url_name %}<article><h3><a href="{% url key %}">{{ item.heading }}</a></h3><p>{{ item.description }}</p></article>{% endif %}{% endfor %}</div><p style="margin-top:18px"><a class="button" href="{% url 'document_comparison' %}">Learn about document comparison</a> <a class="button light" href="{% url 'about' %}">About Doc-Ver</a></p></div></section>
+{% endblock %}

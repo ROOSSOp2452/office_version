@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import shutil
 
 from django.conf import settings
@@ -33,15 +34,23 @@ def downloads(request):
     route = {"windows": "desktop_download", "linux": "desktop_download_linux"}.get(request.GET.get("os"))
     if route:
         return redirect(route)
+    is_history = request.resolver_match.url_name == "release_history"
     releases = ApplicationRelease.objects.filter(status="published").prefetch_related("artifacts").order_by("-published_at")
+    latest = (releases.filter(is_latest=True, channel="stable").first()
+              or releases.filter(is_latest=True, channel="beta").first()
+              or releases.filter(is_latest=True, channel="alpha").first())
+    page_description = "Browse published Doc-Ver versions, release notes, supported platforms and SHA-256 checksums." if is_history else "Download Doc-Ver for Windows and Linux. Find published desktop releases, installation instructions, release notes and SHA-256 checksums."
+    schema_graph = [{"@type": "WebSite", "name": "Doc-Ver", "url": settings.PUBLIC_SITE_URL + "/"}]
+    if latest:
+        schema_graph.append({"@type": "SoftwareApplication", "name": "Doc-Ver", "applicationCategory": "BusinessApplication",
+            "operatingSystem": "Windows 10, Windows 11, Linux", "softwareVersion": latest.version,
+            "downloadUrl": settings.PUBLIC_SITE_URL + "/download/", "description": page_description})
+    schema = json.dumps({"@context": "https://schema.org", "@graph": schema_graph}).replace("<", "\\u003c")
     return render(request, "website/downloads.html", {"releases": releases,
-        "latest": (
-            releases.filter(is_latest=True, channel="stable").first()
-            or releases.filter(is_latest=True, channel="beta").first()
-            or releases.filter(is_latest=True, channel="alpha").first()
-        ), "title": "Download Doc-Ver for Windows and Linux",
-        "description": "Download self-hosted desktop releases, checksums, installation instructions and release notes.",
-        "canonical": request.build_absolute_uri("/download/"), "schema": "{}"})
+        "latest": latest, "is_history": is_history,
+        "title": "Doc-Ver Release History and Version Notes" if is_history else "Download Doc-Ver for Windows and Linux",
+        "description": page_description,
+        "canonical": settings.PUBLIC_SITE_URL + ("/releases/" if is_history else "/download/"), "schema": schema})
 
 
 @require_safe

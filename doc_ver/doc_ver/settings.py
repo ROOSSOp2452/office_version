@@ -13,6 +13,7 @@ DATA = Path(os.getenv("DOCVER_INTERNAL_STORAGE", str(BASE_DIR / "internal-histor
 SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
 DEBUG = os.getenv("DJANGO_DEBUG", "0") == "1"
 ALLOWED_HOSTS = os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]").split(",")
+PUBLIC_SITE_URL = os.getenv("DOCVER_PUBLIC_SITE_URL", "https://doc-ver.roosso.website").rstrip("/")
 
 INSTALLED_APPS = [
     "user",

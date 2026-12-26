@@ -54,29 +54,64 @@ class WebsiteTests(TestCase):
                 self.assertTemplateNotUsed(response, "dashboard/base.html")
                 self.assertContains(response, "<h1>", count=1)
                 tags = Metadata(response.content.decode()).tags
-                url = "http://testserver" + reverse(name)
+                url = "https://doc-ver.roosso.website" + reverse(name)
                 self.assertIn(("link", {"rel": "canonical", "href": url}), tags)
                 self.assertIn(("meta", {"property": "og:url", "content": url}), tags)
                 self.assertIn(("meta", {"name": "twitter:card", "content": "summary"}), tags)
                 titles.add(response.context["title"])
                 graph = json.loads(response.context["schema"])["@graph"]
                 self.assertEqual(graph[0]["@type"], "Organization")
+                self.assertEqual(graph[1]["@type"], "WebSite")
                 if name == "home":
-                    self.assertEqual(graph[1]["@type"], "SoftwareApplication")
-                    for item in graph[2]["mainEntity"]:
+                    self.assertEqual(graph[2]["@type"], "SoftwareApplication")
+                    for item in graph[3]["mainEntity"]:
                         self.assertContains(response, item["name"])
         self.assertEqual(len(titles), 3)
 
     def test_indexing_and_legacy_route(self):
         response = self.client.get(reverse("sitemap"))
+        self.assertEqual(response.get("X-Robots-Tag"), "noindex, noodp, noarchive")
         locations = ElementTree.fromstring(response.content).findall(".//{*}loc")
+        public_names = ("home", "about", "contact", "desktop_download_select", "release_history",
+                        "document_version_control", "document_comparison", "git_for_documents")
         self.assertEqual({x.text for x in locations},
-                         {"http://testserver" + reverse(x) for x in ("home", "about", "contact", "desktop_download_select", "release_history")})
-        self.assertContains(self.client.get(reverse("robots")), "Disallow: /")
+                         {"https://doc-ver.roosso.website" + reverse(x) for x in public_names})
+        robots = self.client.get(reverse("robots"))
+        self.assertContains(robots, "Allow: /static/")
+        self.assertContains(robots, "Disallow: /dashboard/")
+        self.assertContains(robots, "Sitemap: https://doc-ver.roosso.website/sitemap.xml")
         self.assertRedirects(self.client.get("/welcome/"), "/", status_code=301)
         for path in ("/dashboard/", "/repositories/", "/login/"):
             self.assertIn("noindex", self.client.get(path)["X-Robots-Tag"])
+        self.assertIn("noindex", self.client.get("/does-not-exist/")["X-Robots-Tag"])
         self.assertRedirects(self.client.get("/dashboard/"), "/login/?next=/dashboard/")
+
+    def test_landing_and_release_pages_have_distinct_metadata(self):
+        pages = ("document_version_control", "document_comparison", "git_for_documents")
+        canonicals = set()
+        titles = set()
+        for name in pages:
+            response = self.client.get(reverse(name))
+            self.assertEqual(response.status_code, 200)
+            tags = Metadata(response.content.decode()).tags
+            canonical = next(attrs["href"] for tag, attrs in tags if tag == "link" and attrs.get("rel") == "canonical")
+            title = next(attrs["content"] for tag, attrs in tags if tag == "meta" and attrs.get("name") == "description")
+            canonicals.add(canonical)
+            titles.add(title)
+            self.assertNotIn("noindex", response.get("X-Robots-Tag", ""))
+            self.assertContains(response, "Download Doc-Ver")
+            graph = json.loads(response.context["schema"])["@graph"]
+            self.assertEqual(graph[0]["@type"], "SoftwareApplication")
+            self.assertEqual(graph[1]["@type"], "BreadcrumbList")
+        self.assertEqual(len(canonicals), len(pages))
+        self.assertEqual(len(titles), len(pages))
+        download = self.client.get("/download/")
+        history = self.client.get("/releases/")
+        self.assertNotEqual(download.context["title"], history.context["title"])
+        self.assertNotEqual(download.context["canonical"], history.context["canonical"])
+        self.assertEqual(download.context["canonical"], "https://doc-ver.roosso.website/download/")
+        self.assertEqual(history.context["canonical"], "https://doc-ver.roosso.website/releases/")
+        self.assertEqual(json.loads(download.context["schema"])["@graph"][0]["@type"], "WebSite")
 
     def test_installer_download_requires_published_release(self):
         self.assertEqual(self.client.get(reverse("desktop_download")).status_code, 404)

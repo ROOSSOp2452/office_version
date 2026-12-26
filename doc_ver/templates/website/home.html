@@ -9,7 +9,7 @@
 {% endblock %}
 {% block content %}
 <section class="hero"><div class="wrap hero-inner"><div>
-<p class="kicker">Document version control</p><h1>Every document.<br><em>Every version.</em></h1>
+<p class="kicker">Document version control</p><h1>Git-style version control for Word, Excel and PowerPoint</h1>
 <p class="lead">See what changed in Word, Excel and PowerPoint. Keep a local history of your work, compare drafts and bring your team’s edits together.</p>
 <form id="download" action="{% url 'desktop_download_select' %}" method="get">
 <label for="download-os">Choose your operating system</label>
@@ -19,7 +19,7 @@
 </select><button class="button" type="submit">Download desktop app</button><a class="button light" href="#workflow">How it works</a></div>
 <p id="download-help" class="compat">Windows 10/11 installer or Linux executable for Ubuntu 24.04 x64. On Linux, make the downloaded file executable before opening it.</p>
 </form>
-<p class="compat">Version {{ version }} · Windows and Linux (64-bit)</p></div>
+<p class="compat">Version {{ version_display }} · Windows and Linux (64-bit)</p></div>
 <figure class="preview"><div class="sheet"><div class="sheet-head"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>Doc-Ver <span class="branch">⑂ main</span></div>
 <div class="paper"><div class="file"><span class="docicon" aria-hidden="true">W</span>Project brief.docx</div>
 <div class="rev">Version 2 → Version 3</div><h3>Launch schedule</h3><p>The team will share the first draft for review.</p>
@@ -31,6 +31,7 @@
 <div class="features"><article><h3>Compare the actual edits</h3><p>Read changes to Word paragraphs, Excel formulas and PowerPoint slide text. Compare two commits or restore a file from an earlier version.</p></article>
 <article><h3>Keep the changes you choose</h3><p>Select files for a commit and leave unfinished edits pending. During a merge, accept or reject supported text changes, or choose a complete document for complex conflicts.</p></article>
 <article><h3>Give each draft a branch</h3><p>Explore a revision on its own branch. Compare it with the original, review conflicts and merge the result while preserving both histories.</p></article></div></section>
+<section class="band section"><div class="wrap"><p class="kicker">Explore Doc-Ver</p><h2>Version history built for document work.</h2><div class="features"><article><h3><a href="{% url 'document_version_control' %}">Document version control</a></h3><p>Keep local commits and revision history for your Office files.</p></article><article><h3><a href="{% url 'document_comparison' %}">Compare document versions</a></h3><p>Review text, cells, formulas, slides and supported formatting changes.</p></article><article><h3><a href="{% url 'git_for_documents' %}">Git-style workflow</a></h3><p>Use commits, branches and merges through a desktop interface.</p></article></div></div></section>
 <section class="band section" id="workflow"><div class="wrap"><p class="kicker">How it works</p><h2>From first draft to shared history.</h2>
 <div class="steps"><article><h3>Choose a folder</h3><p>Create a repository or add an existing document folder. Doc-Ver records the starting point locally and watches for changes as you edit.</p></article>
 <article><h3>Review and commit</h3><p>Save in your usual editor, open Changes in Doc-Ver and select the files to keep. Give the commit a summary you can find later.</p></article>
