@@ -266,7 +266,7 @@ def dashboard(request, org_id=None, repo_id=None, section=None):
         return render(request, "dashboard/organization.html", context)
     if repo_id:
         repo = repositories.access(request.user, repo_id, "admin")
-        context.update(title="Collaborators and Teams", repo=repo,
+        context.update(title="Collaborators and Teams", repo=repo, repo_tab="settings", can_manage=True,
             collaborators=repo.collaborator_set.select_related("account"),
             invitations=RepositoryInvitation.objects.filter(repository=repo).order_by("-created")[:100],
             teams=repo.organization.teams.all() if repo.organization_id else [],

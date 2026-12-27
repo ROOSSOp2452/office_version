@@ -30,6 +30,22 @@ class CollaborationTests(TestCase):
         with self.assertRaises(ValidationError):
             service.save_organization(self.owner, dict(name="Conflict", slug="member", email="x@example.test"))
 
+    def test_repository_archive_is_admin_only_and_read_only_until_restored(self):
+        url = f"/repositories/{self.repo.pk}/archive-state/"
+        response = self.client.post(url, {"archived": "1"})
+        self.assertEqual(response.status_code, 302)
+        self.repo.refresh_from_db()
+        self.assertEqual(self.repo.status, "ARCHIVED")
+        self.assertEqual(self.client.get(f"/repositories/{self.repo.pk}/").status_code, 200)
+        with self.assertRaises(PermissionDenied):
+            repositories.access(self.owner, self.repo.pk, "write")
+        self.client.force_login(self.member)
+        self.assertFalse(permissions.visible(self.member).filter(pk=self.repo.pk).exists())
+        self.client.force_login(self.owner)
+        self.assertEqual(self.client.post(url, {"archived": "0"}).status_code, 302)
+        self.repo.refresh_from_db()
+        self.assertEqual(self.repo.status, "ACTIVE")
+
     def test_invitation_identity_expiration_single_use_and_decline(self):
         invitation = service.invite(self.owner, "organization", self.org.pk, self.member.email, "member")
         self.assertEqual(permissions.organization_role(self.member, self.org), "")

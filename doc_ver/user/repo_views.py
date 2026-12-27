@@ -46,9 +46,13 @@ def listing(request):
         repos = repos.filter(organization_id=organization_id)
     if scope in ("public", "private"):
         repos = repos.filter(public=scope == "public")
+    if scope == "archived":
+        repos = repos.filter(status="ARCHIVED")
+    else:
+        repos = repos.exclude(status="ARCHIVED")
     return render(request, "dashboard/list.html", {"title": "Repositories", "repos": repos.select_related("owner").order_by("name"),
                   "count": request.user.repositories.count() if request.user.is_authenticated else 0, "limit": settings.REPOSITORY_LIMIT,
-                  "scopes": ("all", "mine", "public", "private")})
+                  "scopes": ("all", "mine", "public", "private", "archived")})
 
 
 @login_required
@@ -65,9 +69,10 @@ def configure(request, pk=None):
             return redirect("repository", pk=repo.pk)
         except ValidationError as error:
             form.add_error(None, error)
-    return page(request, "Repository settings" if repo else "Create repository", form, repo=repo,
+    return page(request, "Repository settings" if repo else "Create repository", form, repo=repo, repo_tab="settings",
                 members=repo.collaborator_set.select_related("account") if repo else [], member_form=MemberForm(),
-                can_admin=allows(request.user, repo, "admin") if repo else False)
+                can_admin=allows(request.user, repo, "admin") if repo else False,
+                can_manage=allows(request.user, repo, "maintain") if repo else False)
 
 
 @login_required
@@ -106,6 +111,26 @@ def remove(request, pk):
 
 
 @login_required
+@require_POST
+@transaction.atomic
+def archive_state(request, pk):
+    repo = get_object_or_404(service.visible(request.user), pk=pk)
+    from .permissions import require
+    require(request.user, repo, "admin")
+    repo = service.lock_owner(repo)
+    archived = request.POST.get("archived") == "1"
+    if archived and repo.status == "ACTIVE":
+        repo.status = "ARCHIVED"
+        service.record(request.user, repo, "Archived repository")
+    elif not archived and repo.status == "ARCHIVED":
+        repo.status = "ACTIVE"
+        service.record(request.user, repo, "Restored repository")
+    repo.save(update_fields=["status", "updated"])
+    messages.success(request, "Repository archived." if archived else "Repository restored.")
+    return redirect("repository", pk=repo.pk)
+
+
+@login_required
 def detail(request, pk, storage_only=False):
     repo = service.access(request.user, pk)
     from .clone import context as clone_context
@@ -128,13 +153,13 @@ def detail(request, pk, storage_only=False):
     contents = [row for row in rows if row.file_name.startswith(prefix)]
     folders = sorted({row.file_name[len(prefix):].split("/")[0] for row in contents if "/" in row.file_name[len(prefix):]})
     files = [row for row in contents if "/" not in row.file_name[len(prefix):]]
-    return render(request, "dashboard/repository.html", {"title": "Storage" if storage_only else repo.name, "repo": repo,
+    return render(request, "dashboard/repository.html", {"title": "Storage" if storage_only else repo.name, "repo": repo, "repo_tab": "files",
         "contributors":service.repo_versions(repo).exclude(author=None).exclude(author_id=repo.owner_id).values_list("author__username",flat=True).distinct(),
         "rows": rows, "files": rows if storage_only else files, "folder": folder, "prefix": prefix, "folders": folders, "events": repo.activity_set.order_by("-created")[:25], "commits": service.repo_versions(repo).defer("data").select_related("file", "author").order_by("-pk")[:50], "versions": sum(f.versions for f in rows), "storage_only": storage_only,
         "branch_storage": branch_storage, "document_count": len(rows) + len(branch_storage),
         "version_count": sum(f.versions for f in rows) + sum(len(revisions[path]) for path, _ in branch_storage),
         "storage": service.usage(sum(f.size for f in rows)+sum(extra.values()), settings.REPOSITORY_BYTES),
-        "can_write": service.can_write(request.user, repo),
+        "can_write": service.can_write(request.user, repo) and repo.status == "ACTIVE",
         "can_manage": allows(request.user, repo, "maintain"),
         "effective_role": effective_role(request.user, repo), **clone_context(request, repo)})
 
@@ -201,7 +226,7 @@ def history(request, pk, file_id):
     repo = service.access(request.user, pk)
     file = get_object_or_404(TrackedFile, repository=repo, pk=file_id)
     versions = Version.objects.filter(file=file).defer("data").select_related("author").order_by("-pk")
-    return render(request, "dashboard/history.html", {"title": file.file_name, "repo": repo, "file": file, "versions": versions,
+    return render(request, "dashboard/history.html", {"title": file.file_name, "repo": repo, "repo_tab": "history", "file": file, "versions": versions,
                   "head": versions.first(), "can_write": service.can_write(request.user, repo),
         "can_manage": allows(request.user, repo, "maintain"),
         "effective_role": effective_role(request.user, repo)})
@@ -228,6 +253,8 @@ def version_action(request, pk, version_id, action):
         raise Http404
     read = action in ("download", "preview", "changes")
     repo = service.access(request.user, pk, "read" if read else "maintain" if action == "delete" else "write")
+    if repo.status == "ARCHIVED" and not read:
+        raise PermissionDenied("Unarchive this repository before changing document history.")
     version = get_object_or_404(service.repo_versions(repo), pk=version_id)
     file_id = version.file_id
     if action == "download":

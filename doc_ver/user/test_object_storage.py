@@ -1,14 +1,12 @@
 from hashlib import sha256
 from io import BytesIO, StringIO
 from unittest.mock import patch
-from botocore.stub import Stubber
-from botocore.response import StreamingBody
 
 from django.core.files.base import ContentFile
 from django.core.files.storage import storages
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
-from django.test import TestCase, SimpleTestCase, override_settings, Client
+from django.test import TestCase, override_settings, Client
 from django.urls import reverse
 
 from . import graph, object_store, repositories
@@ -16,12 +14,12 @@ from .models import Account, Collaborator, GraphObject, RepositoryGraph, Version
 from .tests import document, PASSWORD
 
 
-STORES = {"b2": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
+STORES = {"remote": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
           "default": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
           "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"}}
 
 
-@override_settings(OBJECT_STORAGE_PRIMARY=True, GRAPH_STORAGE_ALIAS="b2", STORAGES=STORES,
+@override_settings(OBJECT_STORAGE_PRIMARY=True, GRAPH_STORAGE_ALIAS="remote", STORAGES=STORES,
                    PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"])
 class ObjectStorageTests(TestCase):
     def setUp(self):
@@ -128,8 +126,8 @@ class ObjectStorageTests(TestCase):
         self.assertEqual(object_store.read(GraphObject.objects.get(digest=sha256(edited).hexdigest())), edited)
 
     def test_failed_storage_does_not_publish_commit(self):
-        from .b2_storage import StorageUnavailable
-        with patch.object(storages["b2"], "save", side_effect=StorageUnavailable()):
+        from .hf_storage import StorageUnavailable
+        with patch.object(storages["remote"], "save", side_effect=StorageUnavailable()):
             response = self.upload(document("Will retry"))
         self.assertEqual(response.status_code, 503)
         self.assertFalse(Version.objects.exists())
@@ -139,13 +137,13 @@ class ObjectStorageTests(TestCase):
     def test_queued_delete_does_not_remove_reused_referenced_object(self):
         from .models import PendingObjectDeletion
 
-        backend = storages["b2"]
+        backend = storages["remote"]
         data = document("Still referenced")
         digest = sha256(data).hexdigest()
         name = backend.save(object_store.repository_prefix(self.repo) + "/objects/" + digest, ContentFile(data))
         GraphObject.objects.create(repository=self.repo, digest=digest, data=b"", size=len(data),
-                                   storage_alias="b2", storage_name=name)
-        task = PendingObjectDeletion.objects.create(storage_alias="b2", storage_name=name)
+                                   storage_alias="remote", storage_name=name)
+        task = PendingObjectDeletion.objects.create(storage_alias="remote", storage_name=name)
         object_store.delete_pending(task.pk)
         self.assertTrue(backend.exists(name))
         self.assertFalse(PendingObjectDeletion.objects.filter(pk=task.pk).exists())
@@ -156,7 +154,7 @@ class ObjectStorageTests(TestCase):
         from django.utils import timezone
         from types import SimpleNamespace
 
-        backend = storages["b2"]
+        backend = storages["remote"]
         data = document("Orphan candidate")
         digest = sha256(data).hexdigest()
         name = object_store.repository_prefix(self.repo) + "/objects/" + digest
@@ -164,13 +162,13 @@ class ObjectStorageTests(TestCase):
         old = timezone.now() - timedelta(hours=49)
         inventory = SimpleNamespace(versions=lambda prefix: [(name, name, old)] if name.startswith(prefix) else [],
                                     delete=backend.delete)
-        with patch("user.management.commands.cleanup_object_storage.storages", {"b2": inventory}):
+        with patch("user.management.commands.cleanup_object_storage.storages", {"remote": inventory}):
             output = StringIO()
             call_command("cleanup_object_storage", orphans=True, min_age_hours=48, stdout=output)
             self.assertIn("Unreferenced old object versions: 1", output.getvalue())
             self.assertTrue(backend.exists(name))
             GraphObject.objects.create(repository=self.repo, digest=digest, data=b"", size=len(data),
-                                       storage_alias="b2", storage_name=name)
+                                       storage_alias="remote", storage_name=name)
             call_command("cleanup_object_storage", orphans=True, apply=True,
                          min_age_hours=48, stdout=StringIO())
             self.assertTrue(backend.exists(name))
@@ -181,7 +179,7 @@ class ObjectStorageTests(TestCase):
         from django.utils import timezone
         from types import SimpleNamespace
 
-        backend = storages["b2"]
+        backend = storages["remote"]
         data = document("Persist failure")
         digest = sha256(data).hexdigest()
         name = object_store.repository_prefix(self.repo) + "/objects/" + digest
@@ -192,7 +190,7 @@ class ObjectStorageTests(TestCase):
         old = timezone.now() - timedelta(hours=49)
         inventory = SimpleNamespace(versions=lambda prefix: [(name, name, old)] if name.startswith(prefix) else [],
                                     delete=backend.delete)
-        with patch("user.management.commands.cleanup_object_storage.storages", {"b2": inventory}):
+        with patch("user.management.commands.cleanup_object_storage.storages", {"remote": inventory}):
             output = StringIO()
             call_command("cleanup_object_storage", orphans=True, min_age_hours=48, stdout=output)
             self.assertIn("Unreferenced old object versions: 1", output.getvalue())
@@ -218,7 +216,7 @@ class ObjectStorageTests(TestCase):
         version.refresh_from_db()
         self.assertTrue(version.blob.storage_name.startswith(f"users/{self.owner.pk}/"))
         self.assertEqual(version.content, content)
-        self.assertTrue(storages["b2"].exists(name))
+        self.assertTrue(storages["remote"].exists(name))
         self.assertEqual(version.blob.storage_name, name)
 
     def test_images_and_repository_deletion_cleanup(self):
@@ -234,7 +232,7 @@ class ObjectStorageTests(TestCase):
         name = GraphObject.objects.get().storage_name
         with self.captureOnCommitCallbacks(execute=True):
             repositories.delete_repository(self.repo)
-        self.assertFalse(storages["b2"].exists(name))
+        self.assertFalse(storages["remote"].exists(name))
         self.assertTrue(self.owner.picture_storage)
 
     def test_session_writes_require_csrf(self):
@@ -268,7 +266,7 @@ class ObjectStorageTests(TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             call_command("cleanup_object_storage", apply=True, stdout=StringIO())
         self.assertFalse(PendingUpload.objects.exists())
-        self.assertFalse(storages["b2"].exists(name))
+        self.assertFalse(storages["remote"].exists(name))
 
     def test_transfer_rehomes_content_without_sharing_storage_keys(self):
         from types import SimpleNamespace
@@ -286,11 +284,11 @@ class ObjectStorageTests(TestCase):
         blob = GraphObject.objects.get()
         self.assertTrue(blob.storage_name.startswith(f"users/{self.other.pk}/"))
         self.assertEqual(object_store.read(blob), content)
-        self.assertFalse(storages["b2"].exists(old_name))
+        self.assertFalse(storages["remote"].exists(old_name))
         self.assertEqual(self.client.get(self.url).status_code, 404)
 
     def test_integrity_failure_rolls_back_publication(self):
-        backend = storages["b2"]
+        backend = storages["remote"]
         with patch.object(backend, "open", return_value=ContentFile(b"corrupt")):
             response = self.upload(document("Verify upload"))
         self.assertEqual(response.status_code, 400)
@@ -298,7 +296,7 @@ class ObjectStorageTests(TestCase):
         self.assertFalse(GraphObject.objects.exists())
 
     def test_quota_rejected_before_external_write(self):
-        backend = storages["b2"]
+        backend = storages["remote"]
         with override_settings(REPOSITORY_BYTES=1), patch.object(backend, "save", wraps=backend.save) as save:
             self.assertEqual(self.upload(document("Over quota")).status_code, 400)
             save.assert_not_called()
@@ -312,52 +310,18 @@ class ObjectStorageTests(TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(reverse("version_action", args=[self.repo.pk, removed.pk, "delete"]))
         self.assertEqual(response.status_code, 302)
-        self.assertFalse(storages["b2"].exists(old_name))
+        self.assertFalse(storages["remote"].exists(old_name))
         self.assertEqual(Version.objects.get().content, remaining)
         metadata = self.client.get(self.url).json()["files"]
         self.assertEqual(len(metadata), 1)
         self.assertEqual(metadata[0]["uploaded_by"], self.owner.pk)
 
 
-class B2AdapterTests(SimpleTestCase):
-    def test_private_versioned_write_read_delete_and_no_public_url(self):
-        from .b2_storage import B2Storage
-        backend = B2Storage("private-bucket", "https://s3.us-west-004.backblazeb2.com", "test-id", "test-secret")
-        key = "users/john/1/objects/unique/document"
-        from unittest.mock import Mock
-        client = Mock()
-        client.put_object.return_value = {"VersionId": "version/1"}
-        client.get_object.return_value = {"Body": BytesIO(b"hello")}
-        with patch.object(type(backend), "private_bucket", new_callable=__import__("unittest.mock", fromlist=["PropertyMock"]).PropertyMock, return_value=True), patch.object(type(backend), "client", new_callable=__import__("unittest.mock", fromlist=["PropertyMock"]).PropertyMock, return_value=client):
-            name = backend.save(key, ContentFile(b"hello"))
-            with backend.open(name, "rb") as stream:
-                self.assertEqual(stream.read(), b"hello")
-            backend.delete(name)
-            with self.assertRaises(NotImplementedError):
-                backend.url(name)
-        client.put_object.assert_called_once_with(Bucket="private-bucket", Key=key, Body=b"hello",
-                                                  ContentType="application/octet-stream", ServerSideEncryption="AES256")
-        client.get_object.assert_called_once_with(Bucket="private-bucket", Key=key, VersionId="version/1")
-        client.delete_object.assert_called_once_with(Bucket="private-bucket", Key=key, VersionId="version/1")
-
-    def test_public_bucket_is_rejected(self):
-        from django.core.exceptions import ImproperlyConfigured
-        from .b2_storage import B2Storage
-        backend = B2Storage("bucket", "https://s3.us-west-004.backblazeb2.com", "test-id", "test-secret")
-        response = __import__("unittest.mock", fromlist=["Mock"]).Mock()
-        response.status_code = 200
-        response.json.return_value = {"accountId": "account", "authorizationToken": "token",
-            "apiInfo": {"storageApi": {"apiUrl": "https://api001.backblazeb2.com", "allowed": {
-                "capabilities": ["deleteFiles"], "buckets": [{"name": "bucket", "bucketId": "id", "bucketType": "allPublic"}]}}}}
-        with patch("requests.get", return_value=response):
-            with self.assertRaises(ImproperlyConfigured):
-                backend.private_bucket
-
 
 from . import test_sync
 
 
-@override_settings(OBJECT_STORAGE_PRIMARY=True, GRAPH_STORAGE_ALIAS="b2", STORAGES=STORES)
+@override_settings(OBJECT_STORAGE_PRIMARY=True, GRAPH_STORAGE_ALIAS="remote", STORAGES=STORES)
 class PrimaryStorageConcurrencyTests(test_sync.ConcurrentQuotaTests):
     """Exercise the existing concurrent quota contract with external object references."""
 

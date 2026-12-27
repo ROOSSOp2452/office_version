@@ -1,10 +1,21 @@
-{% extends 'dashboard/base.html' %}{% block content %}
-<section class="narrow">{% if note %}<p>{{ note }}</p>{% endif %}
-{% if validlink == False %}<p>This reset link has expired or has already been used.</p><a href="{% url 'password_reset' %}">Request a new link</a>
-{% else %}<form method="post">{% csrf_token %}{% include 'dashboard/fields.html' with fields=form %}<button class="primary">{{ title }}</button></form>{% endif %}
-</section>
-{% if repo and can_admin %}<section><h2>Collaborators</h2><p><a href="{% url 'repo_collaboration' repo.pk %}">Collaborators and Teams, branch protection and transfers</a></p>{% for m in members %}<p>{{ m.account.username }} Â· {{ m.get_role_display }}</p>{% endfor %}
-<form method="post" action="{% url 'member' repo.pk %}">{% csrf_token %}{% include 'dashboard/fields.html' with fields=member_form %}<button>Update access</button></form></section>
-<section><h2>Delete repository</h2><details><summary>Review permanent deletion</summary><p>All documents and version history in {{ repo.name }} will be permanently deleted.</p>
-<form method="post" action="{% url 'repo_delete' repo.pk %}">{% csrf_token %}<button>Confirm deletion</button></form></details></section>{% endif %}
-{% endblock %}
+{% extends 'dashboard/base.html' %}{% block content %}
+
+{% if repo %}{% include 'dashboard/repository_nav.html' %}<nav class="settings-tabs" aria-label="Repository settings"><a href="#general">General</a><a href="{% url 'repo_collaboration' repo.pk %}">Collaborators and permissions</a><a href="#visibility">Repository visibility</a><a href="{% url 'repo_collaboration' repo.pk %}#ownership">Ownership</a><a class="danger" href="#danger-zone">Danger zone</a></nav>{% endif %}
+<section class="narrow" id="general">{% if note %}<p>{{ note }}</p>{% endif %}
+
+{% if validlink == False %}<p>This reset link has expired or has already been used.</p><a href="{% url 'password_reset' %}">Request a new link</a>
+
+{% else %}<form method="post">{% csrf_token %}{% include 'dashboard/fields.html' with fields=form %}<button class="primary">{{ title }}</button></form>{% endif %}
+
+</section>
+
+{% if repo and can_admin %}<section id="collaborators"><h2>Collaborators and permissions</h2><p>Manage people, teams, access levels and protected branches in this repository.</p><p><a class="folio-button" href="{% url 'repo_collaboration' repo.pk %}">Manage collaborators and permissions</a></p>{% for m in members %}<p>{{ m.account.username }} · {{ m.get_role_display }}</p>{% endfor %}
+
+<form method="post" action="{% url 'member' repo.pk %}">{% csrf_token %}{% include 'dashboard/fields.html' with fields=member_form %}<button>Update access</button></form></section>
+
+<section id="danger-zone" class="danger-zone"><h2>Danger zone</h2><p>Download an archive before permanently deleting this repository.</p>{% if repo.status == 'ARCHIVED' %}<p>This repository is archived. Documents are read-only until it is restored.</p><form method="post" action="{% url 'repo_archive_state' repo.pk %}">{% csrf_token %}<input type="hidden" name="archived" value="0"><button>Restore repository</button></form>{% else %}<form method="post" action="{% url 'repo_archive_state' repo.pk %}">{% csrf_token %}<input type="hidden" name="archived" value="1"><button>Archive repository</button></form>{% endif %}<details><summary>Delete repository</summary><p>All documents and version history in {{ repo.name }} will be permanently deleted.</p>
+
+<form method="post" action="{% url 'repo_delete' repo.pk %}">{% csrf_token %}<button>Confirm deletion</button></form></details></section>{% endif %}
+
+{% endblock %}
+

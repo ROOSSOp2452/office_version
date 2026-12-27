@@ -52,17 +52,19 @@ def require(account, repo, role):
 
 
 def visible(account):
-    repos = ManagedRepository.objects.filter(status="ACTIVE")
+    repos = ManagedRepository.objects.filter(status__in=("ACTIVE", "ARCHIVED"))
     if not active(account):
-        return repos.filter(public=True) if not account.is_authenticated else repos.none()
+        return repos.filter(status="ACTIVE", public=True) if not account.is_authenticated else repos.none()
     memberships = OrganizationMembership.objects.filter(account=account)
     admins = memberships.filter(role__in=["owner", "admin"]).values("organization_id")
     members = memberships.filter(role="member").values("organization_id")
     teams = TeamRepositoryPermission.objects.filter(team__memberships__account=account,
         team__organization_id__in=members, repository__organization_id__in=members).values("repository_id")
-    return repos.filter(Q(public=True) | Q(owner=account) | Q(collaborator__account=account) |
+    active_access = (Q(public=True) | Q(owner=account) | Q(collaborator__account=account) |
         Q(organization_id__in=admins) | Q(pk__in=teams) |
-        (Q(organization_id__in=members) & (Q(visibility="internal") | ~Q(organization__default_permission="")))).distinct()
+        (Q(organization_id__in=members) & (Q(visibility="internal") | ~Q(organization__default_permission=""))))
+    admin_access = Q(owner=account) | Q(collaborator__account=account, collaborator__role="admin") | Q(organization_id__in=admins)
+    return repos.filter((Q(status="ACTIVE") & active_access) | (Q(status="ARCHIVED") & admin_access)).distinct()
 
 
 def branch_rules(repo, branch):

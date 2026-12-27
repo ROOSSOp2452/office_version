@@ -51,6 +51,7 @@ urlpatterns = [
     path("repositories/<int:pk>/settings/", repos.configure, name="repo_settings"),
     path("repositories/<int:pk>/members/", repos.member, name="member"),
     path("repositories/<int:pk>/delete/", repos.remove, name="repo_delete"),
+    path("repositories/<int:pk>/archive-state/", repos.archive_state, name="repo_archive_state"),
     path("repositories/<int:pk>/upload/", repos.upload, name="upload"),
     path("repositories/<int:pk>/storage/", repos.detail, {"storage_only": True}, name="storage"),
     path("repositories/<int:pk>/files/<int:file_id>/", repos.history, name="history"),

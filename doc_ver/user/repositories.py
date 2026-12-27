@@ -25,6 +25,8 @@ def visible(account):
 def access(account, pk, role="read"):
     from .permissions import require
     repo = get_object_or_404(visible(account), pk=pk)
+    if repo.status == "ARCHIVED" and role in ("write", "triage"):
+        raise PermissionDenied("Unarchive this repository before changing repository content.")
     require(account, repo, "admin" if role == "owner" else role)
     return repo
 
@@ -57,6 +59,8 @@ def save_repository(account, fields, pk=None, root_path=None):
     Account.objects.select_for_update().get(pk=account.pk, status=Account.State.ACTIVE)
     if pk:
         repo = lock_owner(access(account, pk, "maintain"))
+        if repo.status == "ARCHIVED":
+            raise ValidationError("Unarchive this repository before editing its settings.")
         scope = ManagedRepository.objects.filter(organization_id=repo.organization_id, owner_id=repo.owner_id)
     else:
         org = fields.get("organization")

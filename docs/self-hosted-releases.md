@@ -101,7 +101,7 @@ python3 -m venv /opt/docver/worker-venv
 /opt/docver/worker-venv/bin/pip install -r /opt/docver/source/docker/requirements.backend.txt
 ```
 
-Both environments must set `DOCVER_SQLITE_PATH=/opt/docver/data/database/db.sqlite3`.
+Both environments must set `DOCVER_SQLITE_PATH=D:/git/office_version/doc_ver/db.sqlite3`.
 The production setup preserves the existing database, sets 0660 permissions,
 enables WAL and grants `docver-db` shared directory access in both units.
 Use the supplied units and provisioning script for the complete configuration.

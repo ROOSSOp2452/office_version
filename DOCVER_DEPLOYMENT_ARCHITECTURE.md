@@ -179,7 +179,7 @@ The worker would load common.env followed by worker.env. Later files override ea
 
 ## 8. Document storage and synchronization
 
-The operator intends to migrate from Backblaze B2 to Hugging Face Buckets. The prior local round-trip regression tests passed for generated DOCX, XLSX and PPTX with database storage, but live B2 verification was blocked by HTTP 401 and the originally rejected workbook was unavailable. Hugging Face storage has not been verified in production.
+The deployment uses Hugging Face Buckets for object storage. Local round-trip tests passed for generated DOCX, XLSX and PPTX with database storage; production bucket verification remains an operational check.
 
 ### 8.1 Recommended data model
 

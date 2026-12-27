@@ -1,7 +1,7 @@
 {{ fields.non_field_errors }}
 {% for field in fields %}
 {% if field.is_hidden %}{{ field }}{% else %}
-<div class="folio-field{% if field.errors %} has-error{% endif %}">
+<div class="folio-field{% if field.errors %} has-error{% endif %}"{% if field.name == 'public' or field.name == 'visibility' %} id="visibility"{% endif %}>
 {% if field.field.widget.input_type == 'checkbox' %}
 <div class="folio-check-line">{{ field }}{{ field.label_tag }}</div>
 {% else %}

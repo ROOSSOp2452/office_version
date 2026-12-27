@@ -144,8 +144,8 @@ def review(request, pk):
         "files": {p: h for p, h in children.items() if "/" not in p},
         "commits": commits,
         "reviews": repo.mergerequest_set.order_by("-pk"),
-        "can_write": service.can_write(request.user, repo),
-        "can_triage": allows(request.user, repo, "triage"),
+        "can_write": service.can_write(request.user, repo) and repo.status == "ACTIVE",
+        "can_triage": allows(request.user, repo, "triage") and repo.status == "ACTIVE",
     }
     try:
         if request.method == "POST":
@@ -269,4 +269,5 @@ def review(request, pk):
         messages.error(request, str(error))
         if request.method == "POST":
             return redirect("branch_review", pk=pk)
+    context["repo_tab"] = "merges" if request.GET.get("tab") == "merges" or request.GET.get("review") else "branches"
     return render(request, "dashboard/branches.html", context)

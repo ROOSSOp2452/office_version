@@ -1,0 +1,8 @@
+<div class="repo-identity"><div><p class="folio-eyebrow">Repository</p><h2><a href="{% url 'repository' repo.pk %}">{{ repo.namespace }} / {{ repo.name }}</a> <span class="folio-badge">{% if repo.status == 'ARCHIVED' %}Archived{% elif repo.public %}Public{% else %}Private{% endif %}</span></h2><p class="folio-muted">{{ repo.description|default:'Office documents, organised and versioned.' }}</p></div><details class="repo-actions"><summary aria-label="Repository actions">Actions</summary><div class="repo-action-menu"><a href="{% url 'clone' repo.pk %}">Clone repository</a><a href="{% url 'archive' repo.pk %}">Download archive</a>{% if can_manage %}<a href="{% url 'repo_settings' repo.pk %}">Repository settings</a>{% endif %}</div></details></div>
+<nav class="repo-tabs" aria-label="Repository navigation">
+<a class="{% if repo_tab == 'files' %}active{% endif %}" href="{% url 'repository' repo.pk %}"><i data-lucide="files"></i>Files</a>
+<a class="{% if repo_tab == 'history' %}active{% endif %}" href="{% url 'repository' repo.pk %}#history"><i data-lucide="history"></i>Version history</a>
+<a class="{% if repo_tab == 'branches' %}active{% endif %}" href="{% url 'branch_review' repo.pk %}"><i data-lucide="git-branch"></i>Branches</a>
+<a class="{% if repo_tab == 'merges' %}active{% endif %}" href="{% url 'branch_review' repo.pk %}?tab=merges#merge-requests"><i data-lucide="git-pull-request"></i>Merge requests</a>
+{% if can_manage %}<a class="{% if repo_tab == 'settings' %}active{% endif %}" href="{% url 'repo_settings' repo.pk %}"><i data-lucide="settings"></i>Settings</a>{% endif %}
+</nav>

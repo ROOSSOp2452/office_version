@@ -67,4 +67,4 @@ Robots rules are crawler guidance, not access control. Authenticated views and r
 
 ## Verification
 
-`python manage.py test website` passed (9 tests). `python manage.py check` passed. The full project suite discovered 99 tests and ran 99, with one skipped; it finished with two import errors because this checkout's virtual environment lacks `botocore` and `cryptography` (`user.test_object_storage` and `releases.tests`). Those are environment dependency gaps and occur before those test modules execute. No production system or external Search Console property was changed.
+`python manage.py test website` passed (9 tests). `python manage.py check` passed. The full project suite discovered 99 tests and ran 99, with one skipped; it finished with two import errors because this checkout's virtual environment lacked dependencies needed by the affected test modules. No production system or external Search Console property was changed.

@@ -47,10 +47,8 @@ Diagnostic files never use user document paths.
 ## Migrate current records
 
 Back up the database and current storage first. Keep `FOLIO_GRAPH_STORAGE_DIR`
-configured if it contains legacy filesystem objects. To migrate B2 references,
-temporarily provide the old B2 credentials as well as the Hugging Face settings;
-the B2 adapter is loaded only when all four legacy B2 settings are present.
-Then preview and apply:
+configured if it contains legacy filesystem objects. Preview the migration and
+apply it after confirming the target bucket is reachable:
 
 ```sh
 python manage.py migrate_object_storage
@@ -58,14 +56,10 @@ python manage.py migrate_object_storage --apply
 ```
 
 The command keeps GraphObject and Version IDs and relationships. It verifies
-each object through the target storage before it changes a database reference.
-Source B2 objects are retained for rollback. If B2 cannot be read, the affected
-repository/object identifiers are reported and their database references stay
-unchanged. Resolve access and rerun; the command is resumable.
-
-After migration, confirm the web listing and historical downloads, then retain
-the B2 backup until the deployment has been verified. The command does not
-delete source B2 objects.
+each object through the target storage before changing a database reference.
+If a configured source object cannot be read, the affected repository and object
+IDs are reported and their database references stay unchanged. Resolve source
+access and rerun; the command is resumable. Source objects are not deleted.
 
 ## Operations
 

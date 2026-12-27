@@ -176,6 +176,43 @@ html:not([data-bs-theme="dark"]) main :is(input, select, textarea) {
 .folio-security-actions > form { margin: 0; }
 .folio-main .danger-zone { border-color: color-mix(in srgb, var(--ins-danger) 40%, var(--ins-border-color)); }
 .folio-main button.danger, .folio-main a.danger { color: var(--ins-danger); border-color: color-mix(in srgb, var(--ins-danger) 35%, var(--ins-border-color)); }
+.folio-global-search { display:flex; align-items:center; max-width:360px; margin:0 auto; position:relative; }
+.folio-topbar .folio-global-search input { width:min(30vw,340px); min-width:150px; height:40px; margin:0; padding:.45rem 2.7rem .45rem .8rem; border:1px solid var(--ins-border-color); border-radius:8px; background:var(--ins-body-bg); color:var(--ins-body-color); font:inherit; }
+.folio-topbar .folio-global-search button { position:absolute; right:2px; min-width:36px; min-height:36px; padding:.35rem; border:0; background:transparent; color:var(--ins-body-color); }
+.folio-nav-count { margin-left:auto; padding:.05rem .45rem; border-radius:1rem; background:var(--ins-border-color); font-size:.72rem; }
+.repo-identity { display:flex; justify-content:space-between; align-items:center; gap:1rem; padding:0 0 1rem; }
+.repo-identity h2 { margin:0; font-size:1.3rem; font-weight:650; letter-spacing:-.02em; }
+.repo-identity h2 a { color:inherit; text-decoration:none; }
+.repo-identity p { margin:.3rem 0 0; }
+.repo-actions { position:relative; padding:0!important; border:0!important; }
+.repo-actions summary { list-style:none; padding:.5rem .8rem; border:1px solid var(--ins-border-color); border-radius:7px; font-size:.85rem; font-weight:600; }
+.repo-actions summary::-webkit-details-marker { display:none; }
+.repo-action-menu { position:absolute; z-index:5; right:0; top:calc(100% + .3rem); min-width:190px; padding:.35rem; border:1px solid var(--ins-border-color); border-radius:8px; background:var(--ins-card-bg); box-shadow:0 8px 24px #0002; }
+.repo-action-menu a { display:block; padding:.5rem .65rem; border-radius:5px; font-size:.85rem; }
+.repo-action-menu a:hover { background:var(--ins-body-bg); }
+.repo-tabs { display:flex; overflow-x:auto; gap:.25rem; margin-bottom:1.25rem; border-bottom:1px solid var(--ins-border-color); }
+.repo-tabs a { display:flex; align-items:center; gap:.45rem; flex:none; padding:.75rem .85rem; border-bottom:2px solid transparent; color:inherit; text-decoration:none; font-size:.86rem; }
+.repo-tabs a svg { width:17px; height:17px; opacity:.75; }
+.repo-tabs a.active { border-color:var(--ins-primary); color:var(--ins-primary); font-weight:650; }
+.settings-tabs { display:flex; gap:.3rem; overflow-x:auto; padding:.2rem 0 .8rem; margin-bottom:1rem; border-bottom:1px solid var(--ins-border-color); }
+.settings-tabs a { flex:none; padding:.45rem .65rem; border-radius:6px; text-decoration:none; font-size:.82rem; }
+.settings-tabs a:hover { background:var(--ins-body-bg); }
+.settings-tabs a.danger { color:var(--ins-danger); }
+.repository-toolbar { display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap; margin-bottom:1rem; }
+.repository-toolbar > p { margin:0; color:var(--ins-body-color); opacity:.7; font-size:.85rem; }
+.folio-main .repository-toolbar form.links { display:flex; gap:.5rem; padding:0; border:0; background:transparent; }
+.repository-list { padding:0!important; overflow:hidden; }
+.folio-main .repository-row { display:flex; align-items:center; gap:.9rem; padding:.9rem 1.15rem; }
+.repo-row-icon { display:grid; place-items:center; width:38px; height:38px; flex:none; border-radius:9px; color:var(--ins-primary); background:var(--ins-body-bg); }
+.repo-row-icon svg { width:19px; height:19px; }
+.repo-row-main { min-width:0; flex:1; }
+.repo-row-title { font-weight:650; overflow-wrap:anywhere; }
+.repo-row-main p { margin:.2rem 0; font-size:.84rem; opacity:.76; }
+.repo-row-main small { font-size:.75rem; opacity:.62; }
+.repo-row-actions { display:flex; gap:.75rem; flex:none; font-size:.82rem; }
+.repo-summary { display:flex; flex-wrap:wrap; gap:1rem; padding:.65rem 0; margin-bottom:.75rem; border-top:1px solid var(--ins-border-color); border-bottom:1px solid var(--ins-border-color); font-size:.78rem; opacity:.7; }
+.folio-main .repo-files { padding-top:.65rem; }
+@media (max-width:767.98px) { .folio-global-search { order:3; width:100%; max-width:none; } .folio-topbar .folio-global-search input { width:100%; } .repo-identity { align-items:flex-start; } .folio-main .repository-row { align-items:flex-start; } .repo-row-actions { width:100%; padding-left:3rem; } }
 @media (max-width: 767.98px) {
     .folio-stat-grid { grid-template-columns: 1fr; gap: .75rem; }
     .folio-main section { padding: 1.1rem; }
