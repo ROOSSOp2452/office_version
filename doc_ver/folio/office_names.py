@@ -4,6 +4,12 @@ from pathlib import PureWindowsPath
 OFFICE_SUFFIXES = {".docx", ".xlsx", ".xlsm", ".pptx"}
 
 
+def is_internal_recovery_name(name):
+    """Return whether a basename belongs to the atomic-restore protocol."""
+    return (name.startswith(".folio-restore-") and name.endswith((".pending", ".journal")) or
+            name.startswith(".folio-recovery-") and name.endswith(".pending"))
+
+
 def safe_folder(folder):
     if not folder:
         return True

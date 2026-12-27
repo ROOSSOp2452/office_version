@@ -14,6 +14,7 @@ from django.db import transaction
 from . import branches, storage
 from .configuration import default_server
 from .models import Branch, Repository
+from .office_names import is_internal_recovery_name
 from .remote import NoRedirect, Remote, RemoteHTTPError, checksum, install_download, local_path
 from .repository_urls import parse_url
 from .session import access
@@ -74,7 +75,8 @@ def clone(folder, url, *, trusted_server=None, branch=None, progress=None, cance
         progress(message)
 
     root = Path(folder).absolute()
-    if root.is_symlink() or root.resolve() != root or not root.is_dir() or any(root.iterdir()):
+    if (root.is_symlink() or root.resolve() != root or not root.is_dir() or
+            any(not is_internal_recovery_name(path.name) for path in root.iterdir())):
         raise ValueError('Choose an empty destination without symbolic links.')
     if root.is_relative_to(settings.DATA) or settings.DATA.is_relative_to(root):
         raise ValueError('Choose a document folder separate from the history store.')
@@ -123,7 +125,8 @@ def clone(folder, url, *, trusted_server=None, branch=None, progress=None, cance
                 with branches.update_documents(repo, {}, files):
                     pass
                 checkpoint('Installing working files')
-                if root.is_symlink() or root.resolve() != root or any(root.iterdir()):
+                if root.is_symlink() or root.resolve() != root or any(
+                        not is_internal_recovery_name(path.name) for path in root.iterdir()):
                     raise ValueError('Destination changed during cloning. Nothing was overwritten.')
                 for name, digest in files.items():
                     checkpoint('Installing ' + name)

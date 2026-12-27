@@ -23,7 +23,7 @@ from django.db import connections
 from docx import Document
 from folio import service, storage, working_copy
 from folio.documents import compare
-from folio.monitor import observe
+from folio.monitor import observe, inventory, supported
 
 WINDOWS_SYSTEM32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
 ICACLS = WINDOWS_SYSTEM32 / "icacls.exe"
@@ -64,6 +64,34 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), self.first)
         self.assertEqual(service.scan(self.repo), [])
         self.assertEqual(service.initialize(self.root), self.repo)
+
+    def test_restore_artifacts_are_excluded_from_repository_inventory(self):
+        internal = [".folio-restore-a.pending.docx", ".folio-recovery-a.pending.xlsx",
+                    ".folio-restore-a.journal.pptx"]
+        for name in internal:
+            (self.root / name).write_bytes(b"internal")
+        self.assertFalse(any(supported(self.root / name) for name in internal))
+        self.assertEqual(set(inventory(self.root)), {self.path.name})
+
+    def test_recovery_cleanup_removes_only_verified_unapplied_temp(self):
+        (self.root / ".folio-restore-safe.pending").write_bytes(b"older")
+        (self.root / ".folio-restore-safe.journal").write_text(json.dumps({
+            "target": self.path.name, "pending": ".folio-restore-safe.pending",
+            "recovery": ".folio-recovery-safe.pending",
+            "recovery_candidates": [".folio-restore-safe.pending", ".folio-recovery-safe.pending"],
+            "expected_current": storage.digest(self.first), "desired": storage.digest(b"older")}), encoding="utf-8")
+        removed = service.cleanup_restore_artifacts(self.root)
+        self.assertEqual([path.name for path in removed], [".folio-restore-safe.pending"])
+        self.assertFalse((self.root / ".folio-restore-safe.journal").exists())
+
+        self.path.write_bytes(b"concurrent user data")
+        (self.root / ".folio-restore-unsafe.pending").write_bytes(b"older")
+        (self.root / ".folio-restore-unsafe.journal").write_text(json.dumps({
+            "target": self.path.name, "pending": ".folio-restore-unsafe.pending",
+            "recovery": ".folio-recovery-unsafe.pending", "expected_current": storage.digest(self.first),
+            "desired": storage.digest(b"older")}), encoding="utf-8")
+        self.assertEqual(service.cleanup_restore_artifacts(self.root), [])
+        self.assertEqual((self.root / ".folio-restore-unsafe.pending").read_bytes(), b"older")
 
     def test_partial_word_commit_preserves_unchecked_working_edits(self):
         working = doc("Edited draft", "Changed too", "One", "Two")
@@ -532,6 +560,27 @@ class Workflow(unittest.TestCase):
         self.assertEqual(target.read_bytes(), concurrent)
         self.assertEqual(temp.read_bytes(), desired)
         self.assertFalse(list(self.root.glob(".folio-recovery-*.pending")))
+
+    @skipUnless(os.name == "nt", "Windows handle-based rename is platform-specific")
+    def test_windows_delete_recreate_during_recovery_link_is_not_overwritten(self):
+        target = self.root / "restore-target"
+        temp = self.root / ".folio-restore-race.pending"
+        current, recreated, desired = b"prior document", b"new concurrent document", b"restored version"
+        target.write_bytes(current)
+        temp.write_bytes(desired)
+        real_link = service._create_hard_link
+        def recreate_after_link(source, destination):
+            real_link(source, destination)
+            if Path(destination).name.startswith(".folio-recovery-"):
+                target.unlink()
+                target.write_bytes(recreated)
+        with mock.patch("folio.service._create_hard_link", side_effect=recreate_after_link):
+            with self.assertRaisesRegex(OSError, "replaced concurrently"):
+                service._replace_existing_windows(target, temp, storage.digest(current), storage.digest(desired))
+        self.assertEqual(target.read_bytes(), recreated)
+        recovery = next(self.root.glob(".folio-recovery-*.pending"))
+        self.assertEqual(recovery.read_bytes(), current)
+        self.assertEqual(temp.read_bytes(), desired)
 
     @skipUnless(os.name == "nt", "Windows handle-based rename is platform-specific")
     def test_windows_concurrent_writer_during_replace_is_preserved(self):

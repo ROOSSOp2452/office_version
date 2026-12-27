@@ -10,7 +10,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from .office_names import OFFICE_SUFFIXES, safe_document_name, safe_folder
+from .office_names import OFFICE_SUFFIXES, is_internal_recovery_name, safe_document_name, safe_folder
 from .graph_format import MAX_GRAPH_REQUEST_BYTES
 
 STATE = ".folio-remote.json"
@@ -147,7 +147,7 @@ def synchronize(folder, remote, mode):
     if statefile.is_symlink():
         raise ValueError("Invalid working copy metadata.")
     if mode == "Clone":
-        if any(folder.iterdir()):
+        if any(not is_internal_recovery_name(path.name) for path in folder.iterdir()):
             raise ValueError("Choose an empty destination for the clone.")
         state = {"url": remote.url, "base": {}, "versions": []}
     else:
@@ -162,7 +162,9 @@ def synchronize(folder, remote, mode):
         if row.get("file__status") != "Deleted":
             heads[name] = row
     base = state["base"]
-    local = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in OFFICE_SUFFIXES and not p.name.startswith(("~$", "."))}
+    local = {p.relative_to(folder).as_posix() for p in folder.rglob("*")
+             if p.is_file() and p.suffix.lower() in OFFICE_SUFFIXES
+             and not p.name.startswith(("~$", ".")) and not is_internal_recovery_name(p.name)}
     changes = []
     def save():
         atomic_write(statefile, json.dumps(state, ensure_ascii=False, indent=2).encode())

@@ -7,11 +7,12 @@ from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
 
-from .office_names import OFFICE_SUFFIXES
+from .office_names import OFFICE_SUFFIXES, is_internal_recovery_name
 
 
 def supported(path):
-    return path.suffix.lower() in OFFICE_SUFFIXES and not path.name.startswith(("~", "."))
+    return (path.suffix.lower() in OFFICE_SUFFIXES and not path.name.startswith(("~", "."))
+            and not is_internal_recovery_name(path.name))
 
 
 def inventory(root):

@@ -474,6 +474,11 @@ def _replace_existing_windows(target, temp, expected_current, desired):
     # name. If the filesystem cannot create one, fail before replacement.
     _create_hard_link(target, backup)
     _sync_directory(target.parent)
+    # Detect a delete/recreate that happened while the recovery link was being
+    # made. The link and current pathname must still name the same file before
+    # replacement is attempted; otherwise leave both files untouched.
+    if not _same_file(target, backup):
+        raise OSError(f"Destination was replaced concurrently; the new document remains at {target} and the prior file is at {backup}")
     try:
         _rename_replace_windows(temp, target)
     except OSError:
@@ -497,6 +502,60 @@ def _replace_existing_windows(target, temp, expected_current, desired):
     # Keep the displaced inode reachable. An external writer can still hold a
     # writable handle to it after the path has been replaced and after hashing.
     # The journal maps this recovery name back to the document.
+
+
+def _same_file(first, second):
+    """Compare filesystem identity without relying on file contents alone."""
+    a, b = Path(first).stat(), Path(second).stat()
+    return (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
+
+
+def cleanup_restore_artifacts(root):
+    """Remove only an unapplied restore temp proven to duplicate history bytes.
+
+    Displaced-file recovery links are deliberately retained: an old writable
+    handle can still change their contents after restore returns.
+    """
+    root = Path(root).resolve(strict=True)
+    removed = []
+    for journal in root.rglob(".folio-restore-*.journal"):
+        if journal.is_symlink():
+            continue
+        try:
+            record = json.loads(journal.read_text(encoding="utf-8"))
+            relative = Path(record["target"])
+            pending_name = record["pending"]
+            recovery_name = record["recovery"]
+            expected = record["expected_current"]
+            desired = record["desired"]
+            if (relative.is_absolute() or ".." in relative.parts or
+                    Path(pending_name).name != pending_name or
+                    not pending_name.startswith(".folio-restore-") or
+                    not pending_name.endswith(".pending") or
+                    Path(recovery_name).name != recovery_name or
+                    not recovery_name.startswith(".folio-recovery-") or
+                    not recovery_name.endswith(".pending") or
+                    not isinstance(desired, str) or len(desired) != 64):
+                continue
+            target = root / relative
+            pending = journal.parent / pending_name
+            if (not target.resolve().is_relative_to(root) or target.is_symlink() or
+                    not pending.resolve().is_relative_to(root) or pending.is_symlink() or
+                    not pending.is_file() or not target.is_file()):
+                continue
+            target_hash = storage.digest(target.read_bytes())
+            pending_hash = storage.digest(pending.read_bytes())
+            if target_hash == expected and pending_hash == desired:
+                pending.unlink()
+                _sync_directory(pending.parent)
+                removed.append(pending)
+                recovery = journal.parent / recovery_name
+                if not recovery.exists() and not recovery.is_symlink():
+                    journal.unlink()
+                    _sync_directory(journal.parent)
+        except (KeyError, TypeError, ValueError, OSError, json.JSONDecodeError):
+            continue
+    return removed
 
 
 def _rename_replace_windows(source, destination):
