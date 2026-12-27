@@ -178,7 +178,7 @@ def text_changes(before, after, changes):
     rows = []
     with ExitStack() as stack:
         old = stack.enter_context(ZipFile(BytesIO(before))) if before else None
-        new = stack.enter_context(ZipFile(BytesIO(after)))
+        new = stack.enter_context(ZipFile(BytesIO(after))) if after else None
         for name, _ in changes:
             if name not in ("word/document.xml", "xl/sharedStrings.xml") and not (
                     name.endswith(".xml") and name.startswith(("xl/worksheets/sheet", "ppt/slides/slide"))):

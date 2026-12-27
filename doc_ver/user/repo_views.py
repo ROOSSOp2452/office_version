@@ -9,7 +9,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError, PermissionDenied
 from django.db import transaction
 from django.db.models import Count, Sum
-from django.http import FileResponse, Http404
+from django.http import FileResponse, Http404, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -35,8 +35,15 @@ def listing(request):
         repos = repos.filter(owner=request.user) if request.user.is_authenticated else repos.none()
     if scope == "shared" and request.user.is_authenticated:
         repos = repos.exclude(owner=request.user)
-    if request.GET.get("organization"):
-        repos = repos.filter(organization_id=request.GET["organization"])
+    organization = request.GET.get("organization", "").strip()
+    if organization:
+        try:
+            organization_id = int(organization, 10)
+        except ValueError:
+            return HttpResponseBadRequest("Organization must be a positive integer ID.")
+        if not 0 < organization_id <= 2**63 - 1:
+            return HttpResponseBadRequest("Organization must be a positive integer ID.")
+        repos = repos.filter(organization_id=organization_id)
     if scope in ("public", "private"):
         repos = repos.filter(public=scope == "public")
     return render(request, "dashboard/list.html", {"title": "Repositories", "repos": repos.select_related("owner").order_by("name"),

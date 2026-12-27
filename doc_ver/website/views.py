@@ -6,7 +6,7 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_safe
 
-from user.accounts import limited
+from user.accounts import client_ip, limited
 from .forms import ContactForm
 from releases.models import ApplicationRelease
 
@@ -135,7 +135,7 @@ def contact(request):
     form = ContactForm(request.POST if request.method == "POST" else None)
     status = 200
     if request.method == "POST":
-        if limited(["website/contact/" + request.META.get("REMOTE_ADDR", "")], 5, 10):
+        if limited(["website/contact/" + client_ip(request)], 5, 10):
             form.add_error(None, "Too many submissions. Please try again in ten minutes.")
             status = 429
         elif form.is_valid():

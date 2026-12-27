@@ -7,10 +7,17 @@ from urllib.request import Request, build_opener
 
 from django.db import transaction
 from . import branches, service, storage
-from .graph_format import identity, node, reachable
+from .graph_format import MAX_GRAPH_REQUEST_BYTES, identity, node, reachable
 from .models import Branch, Commit, CommitFile, Snapshot, TrackedFile, Repository
 from .remote import NoRedirect, Remote, local_path
 from .session import access
+
+
+def encode_graph_request(body):
+    data = json.dumps(body).encode()
+    if len(data) > MAX_GRAPH_REQUEST_BYTES:
+        raise ValueError("Graph transfer exceeds the 34 MiB request limit.")
+    return data
 
 
 def client(url, trusted_server=None, identity=None):
@@ -231,7 +238,7 @@ def synchronize(repo, remote, operation, branch_name=None):
             nodes=missing,
             objects={h: base64.b64encode(storage.load(h)).decode() for h in blobs},
         )
-        result = json.loads(remote.request("graph/", json.dumps(body).encode(), "application/json"))
+        result = json.loads(remote.request("graph/", encode_graph_request(body), "application/json"))
         repo.remote_refs = result["refs"]
         repo.save(update_fields=["remote_refs"])
     return f"{operation} complete on {branch.name}."

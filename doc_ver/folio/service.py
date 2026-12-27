@@ -252,17 +252,77 @@ def restore(commit, path):
         os.fsync(stream.fileno())
     try:
         if head:
-            # ReplaceFileW keeps the exact bytes displaced by the atomic operation.
-            import ctypes
-            from uuid import uuid4
-            backup = target.with_name(f".folio-{uuid4().hex}.backup")
-            replace = ctypes.WinDLL("kernel32", use_last_error=True).ReplaceFileW
-            if not replace(str(target), str(temp), str(backup), 0, None, None):
-                raise ctypes.WinError(ctypes.get_last_error())
-            if storage.digest(backup.read_bytes()) != head.content_hash:
-                raise OSError(f"A simultaneous edit was preserved in {backup}")
-            backup.unlink()
+            _replace_existing(target, temp, head.content_hash, snap.content_hash)
         else:
-            os.rename(temp, target)  # On Windows this fails if another writer created target.
+            _install_absent(temp, target)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def _install_absent(temp, target):
+    """Install without replacing a file created after the caller's check."""
+    if os.name == "nt":
+        # Windows rename fails when the destination already exists.
+        os.rename(temp, target)
+    else:
+        # A same-directory hard link is atomic and fails with EEXIST.
+        os.link(temp, target)
+        temp.unlink()
+
+
+def _replace_existing_windows(target, temp, expected_current, desired):
+    import ctypes
+    from uuid import uuid4
+
+    backup = target.with_name(f".folio-{uuid4().hex}.backup")
+    replace = ctypes.WinDLL("kernel32", use_last_error=True).ReplaceFileW
+    if not replace(str(target), str(temp), str(backup), 0, None, None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    if storage.digest(backup.read_bytes()) != expected_current:
+        raise OSError(f"A simultaneous edit was preserved in {backup}")
+    if storage.digest(target.read_bytes()) != desired:
+        raise OSError(f"The restored file changed during replacement; displaced bytes are in {backup}")
+    backup.unlink()
+
+
+def _replace_existing_posix(target, temp, expected_current, desired):
+    from uuid import uuid4
+
+    backup = target.with_name(f".folio-{uuid4().hex}.backup")
+    os.rename(target, backup)
+    if storage.digest(backup.read_bytes()) != expected_current:
+        # Reattach the moved file only if nobody has created a replacement.
+        try:
+            os.link(backup, target)
+        except FileExistsError:
+            pass
+        else:
+            backup.unlink()
+            raise OSError("The document changed during restore; its current bytes were preserved.")
+        raise OSError(f"A simultaneous edit was preserved in {backup}")
+    try:
+        # Unlike rename/replace, link will never overwrite a concurrent creator.
+        os.link(temp, target)
+    except OSError as error:
+        _reattach_backup_if_absent(backup, target)
+        raise OSError(f"Restore did not replace a concurrent file; previous bytes are in {backup}") from error
+    if storage.digest(target.read_bytes()) != desired:
+        raise OSError(f"The restored file changed during replacement; previous bytes are in {backup}")
+    backup.unlink()
+    temp.unlink()
+
+
+def _reattach_backup_if_absent(backup, target):
+    try:
+        os.link(backup, target)
+    except OSError:
+        # Keep the uniquely named backup when another file occupies the path.
+        return
+    backup.unlink()
+
+
+def _replace_existing(target, temp, expected_current, desired):
+    if os.name == "nt":
+        _replace_existing_windows(target, temp, expected_current, desired)
+    else:
+        _replace_existing_posix(target, temp, expected_current, desired)

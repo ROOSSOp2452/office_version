@@ -8,6 +8,7 @@ from urllib.parse import urlsplit, parse_qs
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from folio import branches, graph_sync, service, storage
+from folio.graph_format import MAX_GRAPH_REQUEST_BYTES
 from folio.remote import Remote
 from .models import Account
 from .repositories import save_repository
@@ -15,6 +16,28 @@ from .tests import document, PASSWORD
 
 
 class GraphIntegration(TestCase):
+    def test_graph_request_size_includes_base64_and_json_overhead(self):
+        first = b"a" * (10 * 1024**2)
+        second = b"b" * (10 * 1024**2)
+        payload = {"branch": "main", "objects": {
+            sha256(first).hexdigest(): base64.b64encode(first).decode(),
+            sha256(second).hexdigest(): base64.b64encode(second).decode(),
+        }, "nodes": {}}
+        request = graph_sync.encode_graph_request(payload)
+        self.assertGreater(len(request), 12 * 1024**2)
+        self.assertLessEqual(len(request), MAX_GRAPH_REQUEST_BYTES)
+        with self.assertRaisesRegex(ValueError, "34 MiB"):
+            graph_sync.encode_graph_request({"padding": "x" * MAX_GRAPH_REQUEST_BYTES})
+
+    def test_nginx_graph_body_limit_is_scoped_and_bounded(self):
+        config = (Path(__file__).resolve().parents[2] / "deploy" / "nginx-https.conf").read_text()
+        self.assertRegex(config, r"client_max_body_size\s+12m;")
+        start = config.index("location ~ ^/api/repositories/[0-9]+/graph/")
+        end = config.index("\n    }", start)
+        route = config[start:end]
+        self.assertRegex(route, r"client_max_body_size\s+35m;")
+        self.assertIn("@docver_graph_too_large", route)
+
     def test_registration_preserves_only_safe_desktop_destination(self):
         from urllib.parse import urlencode
         target = '/desktop/authorize/?challenge=' + 'a' * 43 + '&state=' + 'b' * 40 + '&port=34567'

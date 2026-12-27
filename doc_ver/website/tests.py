@@ -150,3 +150,18 @@ class WebsiteTests(TestCase):
             self.assertRedirects(self.client.post("/contact/", {**self.data, "website": "bot"}), "/contact/")
         self.assertEqual(self.client.post("/contact/", self.data).status_code, 429)
         self.assertFalse(ContactInquiry.objects.exists())
+
+    def test_contact_rate_limit_separates_proxy_visitors_and_ignores_direct_spoof(self):
+        proxied_a = {"REMOTE_ADDR": "127.0.0.1", "HTTP_X_REAL_IP": "198.51.100.20",
+                     "HTTP_X_FORWARDED_FOR": "203.0.113.99"}
+        for _ in range(5):
+            self.assertEqual(self.client.post("/contact/", {**self.data, "website": "bot"},
+                                              **proxied_a).status_code, 302)
+        self.assertEqual(self.client.post("/contact/", {**self.data, "website": "bot"},
+                                          **proxied_a).status_code, 429)
+        proxied_b = {**proxied_a, "HTTP_X_REAL_IP": "198.51.100.21"}
+        self.assertEqual(self.client.post("/contact/", {**self.data, "website": "bot"},
+                                          **proxied_b).status_code, 302)
+        direct = {"REMOTE_ADDR": "198.51.100.22", "HTTP_X_REAL_IP": "198.51.100.20"}
+        self.assertEqual(self.client.post("/contact/", {**self.data, "website": "bot"},
+                                          **direct).status_code, 302)

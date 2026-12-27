@@ -11,6 +11,7 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .office_names import OFFICE_SUFFIXES, safe_document_name, safe_folder
+from .graph_format import MAX_GRAPH_REQUEST_BYTES
 
 STATE = ".folio-remote.json"
 
@@ -45,8 +46,8 @@ class Remote:
         req = Request(self.url + suffix, headers=headers, data=data)
         try:
             with self.opener.open(req, timeout=40) as response:
-                data = response.read(34 * 1024**2 + 1)
-                if len(data) > 34 * 1024**2:
+                data = response.read(MAX_GRAPH_REQUEST_BYTES + 1)
+                if len(data) > MAX_GRAPH_REQUEST_BYTES:
                     raise ValueError('Transfer exceeds the repository limit.')
                 return data
         except HTTPError as error:

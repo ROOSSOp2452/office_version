@@ -4,6 +4,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import skipUnless
 from io import BytesIO
 from pathlib import Path
 from zipfile import BadZipFile
@@ -190,6 +191,79 @@ class Workflow(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"pending edits"):
             service.restore(self.baseline,self.path.name)
         self.assertEqual(self.path.read_bytes(),pending)
+
+    def test_posix_restore_replaces_expected_bytes_and_verifies_hash(self):
+        from folio.service import _replace_existing_posix
+
+        target = self.root / "restore-target"
+        temp = self.root / "restore-temp"
+        current, desired = b"committed current bytes", b"older snapshot bytes"
+        target.write_bytes(current)
+        temp.write_bytes(desired)
+        _replace_existing_posix(target, temp, storage.digest(current), storage.digest(desired))
+        self.assertEqual(storage.digest(target.read_bytes()), storage.digest(desired))
+        self.assertFalse(temp.exists())
+        self.assertFalse(list(self.root.glob(".folio-*.backup")))
+
+    def test_posix_restore_does_not_overwrite_concurrent_creator(self):
+        from unittest.mock import patch
+        from folio.service import _replace_existing_posix
+
+        target = self.root / "restore-target"
+        temp = self.root / "restore-temp"
+        current, desired, concurrent = b"committed current bytes", b"older snapshot bytes", b"concurrent user bytes"
+        target.write_bytes(current)
+        temp.write_bytes(desired)
+        real_link = os.link
+
+        def concurrent_link(source, destination):
+            if Path(source) == temp and Path(destination) == target:
+                target.write_bytes(concurrent)
+            return real_link(source, destination)
+
+        with patch("folio.service.os.link", side_effect=concurrent_link):
+            with self.assertRaisesRegex(OSError, "concurrent file"):
+                _replace_existing_posix(target, temp, storage.digest(current), storage.digest(desired))
+        self.assertEqual(target.read_bytes(), concurrent)
+        backups = list(self.root.glob(".folio-*.backup"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_bytes(), current)
+
+    def test_posix_restore_permission_failure_keeps_recovery_copy(self):
+        from unittest.mock import patch
+        from folio.service import _replace_existing_posix
+
+        target = self.root / "restore-target"
+        temp = self.root / "restore-temp"
+        current, desired = b"committed current bytes", b"older snapshot bytes"
+        target.write_bytes(current)
+        temp.write_bytes(desired)
+        with patch("folio.service.os.link", side_effect=PermissionError("read-only directory")):
+            with self.assertRaisesRegex(OSError, "previous bytes are in"):
+                _replace_existing_posix(target, temp, storage.digest(current), storage.digest(desired))
+        backups = list(self.root.glob(".folio-*.backup"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_bytes(), current)
+
+    @skipUnless(os.name == "nt", "Windows file locking is platform-specific")
+    def test_locked_windows_restore_fails_without_losing_current_bytes(self):
+        import msvcrt
+        from folio.service import _replace_existing_windows
+
+        target = self.root / "restore-target"
+        temp = self.root / "restore-temp"
+        current, desired = b"committed current bytes", b"older snapshot bytes"
+        target.write_bytes(current)
+        temp.write_bytes(desired)
+        with target.open("r+b") as locked:
+            msvcrt.locking(locked.fileno(), msvcrt.LK_NBLCK, len(current))
+            try:
+                with self.assertRaises(OSError):
+                    _replace_existing_windows(target, temp, storage.digest(current), storage.digest(desired))
+            finally:
+                locked.seek(0)
+                msvcrt.locking(locked.fileno(), msvcrt.LK_UNLCK, len(current))
+        self.assertEqual(target.read_bytes(), current)
 
     def test_line_move_and_delete(self):
         rows = compare(doc("A","B","C","Drop"),doc("B","C","A"))

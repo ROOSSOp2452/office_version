@@ -5,6 +5,7 @@ from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase, override_settings
 
 from .packages import resolve_relationship_target, validate_package
+from .packages import diff, text_changes
 
 
 def package(ext=".docx", part="custom/main.xml", strict=False, target=None, mime_override=None,
@@ -98,4 +99,68 @@ class OfficePackageValidationTests(SimpleTestCase):
     def test_arbitrary_zip_is_rejected(self):
         with self.assertRaises(ValidationError):
             validate_package("fake.docx", b"not a zip")
+
+
+class DeletedPackageReviewTests(SimpleTestCase):
+    def fixtures(self):
+        from docx import Document
+        from openpyxl import Workbook
+        from pptx import Presentation
+        from pptx.util import Inches
+
+        word = BytesIO()
+        doc = Document()
+        doc.add_paragraph("Word review text")
+        doc.save(word)
+
+        excel = BytesIO()
+        workbook = Workbook()
+        workbook.active["A1"] = "Excel review text"
+        workbook.save(excel)
+
+        powerpoint = BytesIO()
+        presentation = Presentation()
+        slide = presentation.slides.add_slide(presentation.slide_layouts[5])
+        box = slide.shapes.add_textbox(Inches(1), Inches(1), Inches(5), Inches(1))
+        box.text_frame.text = "PowerPoint review text"
+        presentation.save(powerpoint)
+        return [("docx", word.getvalue(), "Word review text"),
+                ("xlsx", excel.getvalue(), "Excel review text"),
+                ("pptx", powerpoint.getvalue(), "PowerPoint review text")]
+
+    def test_added_deleted_modified_and_unchanged_document_rows(self):
+        for extension, original, expected in self.fixtures():
+            with self.subTest(extension=extension):
+                deleted = text_changes(original, None, diff(original, None))
+                self.assertTrue(any(before and not after and expected in before
+                                    for _, _, before, after in deleted), deleted)
+                added = text_changes(None, original, diff(None, original))
+                self.assertTrue(any(after and expected in after for _, _, _, after in added), added)
+                self.assertEqual(text_changes(original, original, diff(original, original)), [])
+
+                from copy import deepcopy
+                changed = deepcopy(original)
+                if extension == "docx":
+                    from docx import Document
+                    value = Document(BytesIO(original))
+                    value.paragraphs[0].text = "Modified Word review text"
+                    output = BytesIO()
+                    value.save(output)
+                    changed = output.getvalue()
+                elif extension == "xlsx":
+                    from openpyxl import load_workbook
+                    value = load_workbook(BytesIO(original))
+                    value.active["A1"] = "Modified Excel review text"
+                    output = BytesIO()
+                    value.save(output)
+                    changed = output.getvalue()
+                else:
+                    from pptx import Presentation
+                    value = Presentation(BytesIO(original))
+                    value.slides[0].shapes[-1].text_frame.text = "Modified PowerPoint review text"
+                    output = BytesIO()
+                    value.save(output)
+                    changed = output.getvalue()
+                modified = text_changes(original, changed, diff(original, changed))
+                self.assertTrue(modified)
 

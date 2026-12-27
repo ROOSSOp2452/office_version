@@ -16,7 +16,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
-from folio.graph_format import identity, node, reachable
+from folio.graph_format import MAX_GRAPH_REQUEST_BYTES, identity, node, reachable
 from folio.office_names import safe_document_name, safe_folder
 from . import object_store
 from . import repositories as service
@@ -347,10 +347,10 @@ def endpoint(request, pk=None):
         service.access(account, pk, "write" if request.method == "POST" else "read")
         graph = reconcile(repo)
         if request.method == "POST":
-            limit = 34 * 1024**2
-            raw = request.read(limit + 1)
-            if len(raw) > limit:
-                raise ValueError("Transfer exceeds the repository limit.")
+            raw = request.read(MAX_GRAPH_REQUEST_BYTES + 1)
+            if len(raw) > MAX_GRAPH_REQUEST_BYTES:
+                transaction.set_rollback(True)
+                return JsonResponse({"error": "Graph transfer exceeds the 34 MiB request limit."}, status=413)
             payload = json.loads(raw)
             if not isinstance(payload,dict):
                 raise ValueError("Supply a JSON object.")

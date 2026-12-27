@@ -76,6 +76,23 @@ class ModuleTests(TestCase):
         self.assertFalse(clone.public)
         self.assertEqual(bytes_used(owner_versions(self.other)), len(self.data))
 
+    def test_repository_organization_filter_is_controlled(self):
+        from .collaboration import save_organization
+
+        organization = save_organization(self.owner, {
+            "name": "Filter Test", "slug": "filter-test", "email": "filter@example.org"
+        })
+        valid = self.client.get(self.route("repositories"), {"organization": str(organization.pk)})
+        self.assertEqual(valid.status_code, 200)
+        self.assertEqual(list(valid.context["repos"]), [])
+        nonexistent = self.client.get(self.route("repositories"), {"organization": str(organization.pk + 100000)})
+        self.assertEqual(nonexistent.status_code, 200)
+        self.assertEqual(list(nonexistent.context["repos"]), [])
+        self.assertEqual(self.client.get(self.route("repositories"), {"organization": ""}).status_code, 200)
+        for value in ("invalid", "-1", "0", str(2**63), "9" * 5000):
+            with self.subTest(value=value[:20]):
+                self.assertEqual(self.client.get(self.route("repositories"), {"organization": value}).status_code, 400)
+
     def test_permissions_archive_and_revocation(self):
         v = commit(self.owner, self.repo.pk, "Annual/Memo.docx", self.data, "Initial")
         url = self.route("version_action", self.repo.pk, v.pk, "download")

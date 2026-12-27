@@ -1,4 +1,5 @@
 import hashlib
+import ipaddress
 import logging
 import secrets
 import uuid
@@ -20,6 +21,24 @@ from .models import Account, DeletionRequest, DesktopSession, DesktopToken, Logi
 from .validation import mobile_number
 
 audit = logging.getLogger("django.security.folio")
+
+
+def client_ip(request):
+    """Resolve a client IP from the direct peer or the loopback Nginx proxy."""
+    if request is None:
+        return "unknown"
+    remote = request.META.get("REMOTE_ADDR", "")
+    try:
+        peer = ipaddress.ip_address(remote)
+    except ValueError:
+        return "unknown"
+    if peer.is_loopback:
+        forwarded = request.META.get("HTTP_X_REAL_IP", "")
+        try:
+            return ipaddress.ip_address(forwarded).compressed
+        except ValueError:
+            pass
+    return peer.compressed
 
 
 def limited(keys, limit, minutes):
@@ -52,7 +71,7 @@ class IdentifierBackend(ModelBackend):
                 lookup = {"mobile": identifier}
             except ValidationError:
                 lookup = {"username__iexact": identifier}
-        ip = request.META.get("REMOTE_ADDR", "") if request else ""
+        ip = client_ip(request)
         keys = ["identifier/" + identifier, "ip/" + ip]
         if limited(keys[:1], 10, 10) or limited(keys[1:], 100, 10):
             audit.warning("Login throttled")

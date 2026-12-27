@@ -91,6 +91,42 @@ class ObjectStorageTests(TestCase):
         self.assertEqual(GraphObject.objects.count(), 3)
         self.assertEqual(Version.objects.earliest("pk").content, first)
 
+    def test_delete_versus_edit_merge_review_renders_rows_without_losing_bytes(self):
+        from django.utils import timezone
+        from folio.graph_format import identity, node
+        from .models import RepositoryGraph
+
+        original, edited = document("Original review text"), document("Edited review text")
+        self.assertEqual(self.upload(original).status_code, 201)
+        main_head = self.client.get(self.url).json()["head"]
+        self.assertEqual(self.client.post(self.url, {
+            "branch": "feature_delete", "action": "create_branch", "source": "main", "base": ""
+        }).status_code, 201)
+
+        deletion = node("Delete document", "", timezone.now().isoformat(), [main_head], {})
+        deletion_key = identity(deletion)
+        state = RepositoryGraph.objects.get(repository=self.repo)
+        graph.push(self.owner, self.repo, state, {
+            "branch": "feature_delete", "base": main_head, "head": deletion_key,
+            "nodes": {deletion_key: deletion}, "objects": {},
+        })
+        self.assertEqual(self.upload(edited, base=main_head).status_code, 201)
+
+        review_url = reverse("branch_review", args=[self.repo.pk])
+        self.assertEqual(self.client.post(review_url, {
+            "action": "open", "source": "feature_delete", "target": "main"
+        }).status_code, 302)
+        review = MergeRequest.objects.get(repository=self.repo)
+        response = self.client.get(review_url, {"review": review.pk})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context["comparisons"])
+        rows = response.context["comparisons"][0]["rows"]
+        self.assertTrue(any(before and not after and "Edited review text" in before
+                            for _, _, before, after in rows), rows)
+        self.assertContains(response, "Edited review text")
+        self.assertEqual(object_store.read(GraphObject.objects.get(digest=sha256(original).hexdigest())), original)
+        self.assertEqual(object_store.read(GraphObject.objects.get(digest=sha256(edited).hexdigest())), edited)
+
     def test_failed_storage_does_not_publish_commit(self):
         from .b2_storage import StorageUnavailable
         with patch.object(storages["b2"], "save", side_effect=StorageUnavailable()):
@@ -99,6 +135,71 @@ class ObjectStorageTests(TestCase):
         self.assertFalse(Version.objects.exists())
         self.assertFalse(GraphObject.objects.exists())
         self.assertIsNone(self.client.get(self.url).json()["head"])
+
+    def test_queued_delete_does_not_remove_reused_referenced_object(self):
+        from .models import PendingObjectDeletion
+
+        backend = storages["b2"]
+        data = document("Still referenced")
+        digest = sha256(data).hexdigest()
+        name = backend.save(object_store.repository_prefix(self.repo) + "/objects/" + digest, ContentFile(data))
+        GraphObject.objects.create(repository=self.repo, digest=digest, data=b"", size=len(data),
+                                   storage_alias="b2", storage_name=name)
+        task = PendingObjectDeletion.objects.create(storage_alias="b2", storage_name=name)
+        object_store.delete_pending(task.pk)
+        self.assertTrue(backend.exists(name))
+        self.assertFalse(PendingObjectDeletion.objects.filter(pk=task.pk).exists())
+
+    def test_orphan_reconciliation_is_dry_run_and_rechecks_references(self):
+        from datetime import timedelta
+        from django.core.management import call_command
+        from django.utils import timezone
+        from types import SimpleNamespace
+
+        backend = storages["b2"]
+        data = document("Orphan candidate")
+        digest = sha256(data).hexdigest()
+        name = object_store.repository_prefix(self.repo) + "/objects/" + digest
+        backend.save(name, ContentFile(data))
+        old = timezone.now() - timedelta(hours=49)
+        inventory = SimpleNamespace(versions=lambda prefix: [(name, name, old)] if name.startswith(prefix) else [],
+                                    delete=backend.delete)
+        with patch("user.management.commands.cleanup_object_storage.storages", {"b2": inventory}):
+            output = StringIO()
+            call_command("cleanup_object_storage", orphans=True, min_age_hours=48, stdout=output)
+            self.assertIn("Unreferenced old object versions: 1", output.getvalue())
+            self.assertTrue(backend.exists(name))
+            GraphObject.objects.create(repository=self.repo, digest=digest, data=b"", size=len(data),
+                                       storage_alias="b2", storage_name=name)
+            call_command("cleanup_object_storage", orphans=True, apply=True,
+                         min_age_hours=48, stdout=StringIO())
+            self.assertTrue(backend.exists(name))
+
+    def test_database_failure_after_storage_write_is_reconcilable(self):
+        from datetime import timedelta
+        from django.core.management import call_command
+        from django.utils import timezone
+        from types import SimpleNamespace
+
+        backend = storages["b2"]
+        data = document("Persist failure")
+        digest = sha256(data).hexdigest()
+        name = object_store.repository_prefix(self.repo) + "/objects/" + digest
+        with patch.object(GraphObject.objects, "create", side_effect=RuntimeError("database unavailable")):
+            with self.assertRaisesMessage(RuntimeError, "database unavailable"):
+                object_store.persist(self.repo, digest, data)
+        self.assertTrue(backend.exists(name))
+        old = timezone.now() - timedelta(hours=49)
+        inventory = SimpleNamespace(versions=lambda prefix: [(name, name, old)] if name.startswith(prefix) else [],
+                                    delete=backend.delete)
+        with patch("user.management.commands.cleanup_object_storage.storages", {"b2": inventory}):
+            output = StringIO()
+            call_command("cleanup_object_storage", orphans=True, min_age_hours=48, stdout=output)
+            self.assertIn("Unreferenced old object versions: 1", output.getvalue())
+            self.assertTrue(backend.exists(name))
+            call_command("cleanup_object_storage", orphans=True, apply=True,
+                         min_age_hours=48, stdout=StringIO())
+            self.assertFalse(backend.exists(name))
 
     def test_migration_and_username_change_preserve_content(self):
         content = document("Existing")

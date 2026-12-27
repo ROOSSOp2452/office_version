@@ -1,6 +1,8 @@
 import hashlib
 import json
 
+MAX_GRAPH_REQUEST_BYTES = 34 * 1024**2
+
 
 def identity(node):
     return hashlib.sha256(
