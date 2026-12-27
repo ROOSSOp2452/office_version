@@ -161,9 +161,14 @@ class Workflow(unittest.TestCase):
         c = service.record(self.repo, "Revise draft", service.signature(rows))
         self.assertEqual(c.parent_commit,self.baseline)
         self.assertEqual(service.compare_commits(self.baseline,c)[0]["pending"],rows[0]["pending"])
-        service.restore(self.baseline,self.path.name)
-        self.assertEqual(self.path.read_bytes(),self.first)
-        self.assertEqual(service.scan(self.repo)[0]["status"],"Modified")
+        current = self.path.read_bytes()
+        restored = service.restore(self.baseline,self.path.name)
+        if os.name == "nt":
+            self.assertEqual(self.path.read_bytes(), current)
+            self.assertEqual(restored.read_bytes(), self.first)
+        else:
+            self.assertEqual(self.path.read_bytes(),self.first)
+            self.assertEqual(service.scan(self.repo)[0]["status"],"Modified")
         self.assertEqual(list(self.repo.commit_set.order_by("id")), [self.baseline,c])
 
     def test_add_delete_and_restore_absent(self):
@@ -543,8 +548,8 @@ class Workflow(unittest.TestCase):
                                capture_output=True, text=True)
         if grant.returncode:
             self.skipTest("Could not set a disposable explicit ACL on the test document")
-        service.restore(self.baseline, self.path.name)
-        acl = subprocess.check_output([str(ICACLS), str(self.path)], text=True, encoding="utf-8")
+        restored = service.restore(self.baseline, self.path.name)
+        acl = subprocess.check_output([str(ICACLS), str(restored)], text=True, encoding="utf-8")
         # icacls renders this well-known SID as its localized account name.
         self.assertRegex(acl, r"BUILTIN\\Guests:\(R\)")
 
@@ -555,56 +560,40 @@ class Workflow(unittest.TestCase):
         expected, concurrent, desired = b"expected head", b"concurrent edit", b"older snapshot"
         target.write_bytes(concurrent)
         temp.write_bytes(desired)
-        with self.assertRaisesRegex(OSError, "Concurrent document changes"):
+        with self.assertRaisesRegex(OSError, "In-place Windows replacement is disabled"):
             service._replace_existing_windows(target, temp, storage.digest(expected), storage.digest(desired))
         self.assertEqual(target.read_bytes(), concurrent)
         self.assertEqual(temp.read_bytes(), desired)
         self.assertFalse(list(self.root.glob(".folio-recovery-*.pending")))
 
     @skipUnless(os.name == "nt", "Windows handle-based rename is platform-specific")
-    def test_windows_delete_recreate_during_recovery_link_is_not_overwritten(self):
-        target = self.root / "restore-target"
-        temp = self.root / ".folio-restore-race.pending"
-        current, recreated, desired = b"prior document", b"new concurrent document", b"restored version"
-        target.write_bytes(current)
-        temp.write_bytes(desired)
+    def test_windows_delete_recreate_at_replacement_boundary_keeps_both_files(self):
+        self.path.write_bytes(doc("Current committed document"))
+        service.record(self.repo, "Current Windows document")
+        concurrent = doc("Concurrent replacement at former rename boundary")
         real_link = service._create_hard_link
-        def recreate_after_link(source, destination):
+        def recreate_at_install(source, destination):
+            if "(restored " in Path(destination).name:
+                self.path.unlink()
+                self.path.write_bytes(concurrent)
             real_link(source, destination)
-            if Path(destination).name.startswith(".folio-recovery-"):
-                target.unlink()
-                target.write_bytes(recreated)
-        with mock.patch("folio.service._create_hard_link", side_effect=recreate_after_link):
-            with self.assertRaisesRegex(OSError, "replaced concurrently"):
-                service._replace_existing_windows(target, temp, storage.digest(current), storage.digest(desired))
-        self.assertEqual(target.read_bytes(), recreated)
-        recovery = next(self.root.glob(".folio-recovery-*.pending"))
-        self.assertEqual(recovery.read_bytes(), current)
-        self.assertEqual(temp.read_bytes(), desired)
+        with mock.patch("folio.service._create_hard_link", side_effect=recreate_at_install):
+            restored = service.restore(self.baseline, self.path.name)
+        self.assertEqual(self.path.read_bytes(), concurrent)
+        self.assertEqual(restored.read_bytes(), self.first)
+        self.assertNotEqual(restored, self.path)
 
     @skipUnless(os.name == "nt", "Windows handle-based rename is platform-specific")
-    def test_windows_concurrent_writer_during_replace_is_preserved(self):
+    def test_windows_in_place_replace_fails_closed_without_touching_files(self):
         target = self.root / "restore-target"
         temp = self.root / ".folio-restore-test.pending"
-        current, concurrent, desired = b"current", b"concurrent writer", b"desired"
+        current, desired = b"current", b"desired"
         target.write_bytes(current)
         temp.write_bytes(desired)
-        digest = storage.digest
-        injected = False
-        def digest_with_concurrent_write(value):
-            nonlocal injected
-            result = digest(value)
-            if not injected:
-                injected = True
-                target.write_bytes(concurrent)
-            return result
-        with mock.patch("folio.service.storage.digest", side_effect=digest_with_concurrent_write):
-            with self.assertRaisesRegex(OSError, "changed during replacement"):
-                service._replace_existing_windows(target, temp, digest(current), digest(desired))
-        self.assertEqual(target.read_bytes(), concurrent)
-        recovery = list(self.root.glob(".folio-recovery-*.pending"))
-        self.assertEqual(len(recovery), 1)
-        self.assertEqual(recovery[0].read_bytes(), current)
+        with self.assertRaisesRegex(OSError, "In-place Windows replacement is disabled"):
+            service._replace_existing_windows(target, temp, storage.digest(current), storage.digest(desired))
+        self.assertEqual(target.read_bytes(), current)
+        self.assertEqual(temp.read_bytes(), desired)
 
     @skipUnless(os.name == "nt", "Windows handle-based rename is platform-specific")
     def test_windows_interruption_after_replace_keeps_recovery_copy(self):
@@ -615,11 +604,11 @@ class Workflow(unittest.TestCase):
         temp.write_bytes(desired)
         with mock.patch("folio.service._sync_directory", side_effect=[None, OSError("injected interruption")]):
             with self.assertRaisesRegex(OSError, "injected interruption"):
-                service._replace_existing_windows(target, temp, storage.digest(current), storage.digest(desired))
-        self.assertEqual(target.read_bytes(), desired)
-        recovery = list(self.root.glob(".folio-recovery-*.pending"))
-        self.assertEqual(len(recovery), 1)
-        self.assertEqual(recovery[0].read_bytes(), current)
+                service._restore_as_copy_windows(target, temp, storage.digest(desired))
+        self.assertEqual(target.read_bytes(), current)
+        restored = next(self.root.glob("restore-target (restored *)"))
+        self.assertEqual(restored.read_bytes(), desired)
+        self.assertFalse(temp.exists())
 
     def test_restore_interruption_keeps_recovery_manifest_and_displaced_bytes(self):
         self.path.write_bytes(doc("New committed version"))
@@ -631,15 +620,23 @@ class Workflow(unittest.TestCase):
         with mock.patch("folio.service._sync_directory", side_effect=calls_before_post_replace_sync):
             with self.assertRaisesRegex(OSError, "injected interruption"):
                 service.restore(self.baseline, self.path.name)
-        self.assertEqual(self.path.read_bytes(), desired)
+        if os.name == "nt":
+            self.assertEqual(self.path.read_bytes(), current)
+        else:
+            self.assertEqual(self.path.read_bytes(), desired)
         journals = list(self.root.glob(".folio-restore-*.journal"))
         self.assertEqual(len(journals), 1)
         record = json.loads(journals[0].read_text(encoding="utf-8"))
         self.assertEqual(record["target"], self.path.name)
-        recovery = self.root / record["pending"]
-        if not recovery.exists():
-            recovery = self.root / record["recovery"]
-        self.assertEqual(storage.digest(recovery.read_bytes()), storage.digest(current))
+        if os.name == "nt":
+            recovery = self.root / record["restore_copy"]
+            self.assertEqual(storage.digest(recovery.read_bytes()), storage.digest(desired))
+            self.assertEqual(self.path.read_bytes(), current)
+        else:
+            recovery = self.root / record["pending"]
+            if not recovery.exists():
+                recovery = self.root / record["recovery"]
+            self.assertEqual(storage.digest(recovery.read_bytes()), storage.digest(current))
 
     def test_child_process_termination_after_restore_keeps_journal_and_displaced_bytes(self):
         current = doc("Current committed bytes before process termination")
@@ -666,7 +663,10 @@ service.restore(commit, os.path.basename(target))
         result = subprocess.run([sys.executable, "-c", child, str(self.path), str(self.baseline.pk)],
                                 cwd=Path(__file__).resolve().parents[1], timeout=30)
         self.assertEqual(result.returncode, 73)
-        self.assertEqual(self.path.read_bytes(), desired)
+        if os.name == "nt":
+            self.assertEqual(self.path.read_bytes(), current)
+        else:
+            self.assertEqual(self.path.read_bytes(), desired)
         journals = list(self.root.glob(".folio-restore-*.journal"))
         self.assertEqual(len(journals), 1)
         record = json.loads(journals[0].read_text(encoding="utf-8"))
@@ -674,10 +674,14 @@ service.restore(commit, os.path.basename(target))
         candidates = [self.root / name for name in record["recovery_candidates"]]
         existing = [candidate for candidate in candidates if candidate.exists()]
         self.assertTrue(existing)
-        self.assertIn(storage.digest(current), [storage.digest(path.read_bytes()) for path in existing])
+        if os.name == "nt":
+            self.assertIn(storage.digest(desired), [storage.digest(path.read_bytes()) for path in existing])
+            self.assertEqual(self.path.read_bytes(), current)
+        else:
+            self.assertIn(storage.digest(current), [storage.digest(path.read_bytes()) for path in existing])
 
     @skipUnless(os.name == "nt", "Windows handle-based rename is platform-specific")
-    def test_windows_destination_remains_present_during_repeated_replacements(self):
+    def test_windows_destination_remains_present_during_repeated_restore_copies(self):
         target = self.root / "restore-target"
         current = b"version zero"
         target.write_bytes(current)
@@ -695,12 +699,13 @@ service.restore(commit, os.path.basename(target))
                 desired = f"version {index + 1}".encode()
                 temp = self.root / f".folio-restore-{index}.pending"
                 temp.write_bytes(desired)
-                service._replace_existing_windows(target, temp, storage.digest(current), storage.digest(desired))
+                service._restore_as_copy_windows(target, temp, storage.digest(desired))
                 current = desired
         finally:
             stop.set()
             watcher.join(timeout=2)
         self.assertFalse(missing.is_set())
+        self.assertEqual(target.read_bytes(), b"version zero")
 
     def test_restore_docx_xlsx_and_pptx_exact_bytes(self):
         from openpyxl import Workbook, load_workbook
@@ -736,13 +741,18 @@ service.restore(commit, os.path.basename(target))
 
         for path in originals:
             with self.subTest(path=path.suffix):
-                service.restore(baseline, path.name)
-                restored = path.read_bytes()
+                restored_path = service.restore(baseline, path.name)
+                restored = restored_path.read_bytes()
                 self.assertEqual(storage.digest(restored), storage.digest(originals[path]))
                 self.assertEqual(restored, originals[path])
         self.assertFalse(list(root.glob(".folio-restore-*.pending")))
-        self.assertEqual(len(list(root.glob(".folio-recovery-*.pending"))), 3)
-        self.assertEqual(len(list(root.glob(".folio-restore-*.journal"))), 3)
+        if os.name == "nt":
+            self.assertEqual(len(list(root.glob("* (restored *).*"))), 3)
+            self.assertFalse(list(root.glob(".folio-recovery-*.pending")))
+            self.assertFalse(list(root.glob(".folio-restore-*.journal")))
+        else:
+            self.assertEqual(len(list(root.glob(".folio-recovery-*.pending"))), 3)
+            self.assertEqual(len(list(root.glob(".folio-restore-*.journal"))), 3)
 
     def test_line_move_and_delete(self):
         rows = compare(doc("A","B","C","Drop"),doc("B","C","A"))

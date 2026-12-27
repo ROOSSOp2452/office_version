@@ -4,6 +4,7 @@ import re
 import stat
 import sys
 import tempfile
+import uuid
 from collections import defaultdict
 from pathlib import Path
 
@@ -258,13 +259,17 @@ def restore(commit, path):
     try:
         if head:
             _preserve_existing_metadata(target, temp)
-        journal = _write_restore_journal(path, target, temp, head.content_hash if head else None, snap.content_hash)
+        copy_target = _windows_restore_copy_path(target) if os.name == "nt" and head else None
+        journal = _write_restore_journal(path, target, temp, head.content_hash if head else None,
+                                         snap.content_hash, copy_target.name if copy_target else None)
     except BaseException:
         temp.unlink(missing_ok=True)
         raise
     completed = False
     try:
-        if head:
+        if os.name == "nt" and head:
+            copy_target = _restore_as_copy_windows(target, temp, snap.content_hash, copy_target)
+        elif head:
             _replace_existing(target, temp, head.content_hash, snap.content_hash)
         else:
             _install_absent(temp, target, snap.content_hash)
@@ -272,9 +277,10 @@ def restore(commit, path):
     finally:
         # Platform helpers remove or relabel the temp only after a successful
         # operation. On failure, leave every candidate in place for recovery.
-        if completed and not head:
+        if completed and (not head or (os.name == "nt" and head)):
             journal.unlink(missing_ok=True)
             _sync_directory(target.parent)
+    return copy_target if os.name == "nt" and head else target
 
 
 def _preserve_existing_metadata(target, temp):
@@ -313,7 +319,7 @@ def _preserve_existing_metadata(target, temp):
         os.setxattr(temp, name, value, follow_symlinks=False)
 
 
-def _write_restore_journal(relative_path, target, temp, expected_current, desired):
+def _write_restore_journal(relative_path, target, temp, expected_current, desired, restore_copy=None):
     """Persist names and digests before changing the destination entry."""
     suffix = ".pending"
     identifier = temp.name[len(".folio-restore-"):-len(suffix)]
@@ -322,6 +328,9 @@ def _write_restore_journal(relative_path, target, temp, expected_current, desire
     record = {"target": relative_path, "pending": temp.name, "recovery": recovery,
               "recovery_candidates": [temp.name, recovery],
               "expected_current": expected_current, "desired": desired}
+    if restore_copy:
+        record["restore_copy"] = restore_copy
+        record["recovery_candidates"].append(restore_copy)
     try:
         with journal.open("x", encoding="utf-8", newline="\n") as stream:
             stream.write(json.dumps(record, sort_keys=True) + "\n")
@@ -464,50 +473,30 @@ def _renameat2(source, destination, flags):
 
 
 def _replace_existing_windows(target, temp, expected_current, desired):
-    import ctypes
+    raise OSError("In-place Windows replacement is disabled because Windows has no atomic destination-identity check")
 
-    identifier = temp.name[len(".folio-restore-"):-len(".pending")]
-    backup = target.with_name(f".folio-recovery-{identifier}.pending")
+
+def _windows_restore_copy_path(target):
+    target = Path(target)
+    stem = target.stem
+    for _ in range(8):
+        candidate = target.with_name(f"{stem} (restored {uuid.uuid4().hex[:8]}){target.suffix}")
+        if not candidate.exists():
+            return candidate
+    raise FileExistsError(f"Could not choose an unused restore-copy path beside {target}")
+
+
+def _restore_as_copy_windows(target, temp, desired, destination=None):
+    """Install a visible sibling copy without opening the existing target for replacement."""
+    destination = Path(destination) if destination else _windows_restore_copy_path(target)
     _sync_file(temp)
-    _sync_file(target)
-    # A hard link preserves the displaced inode without changing the target
-    # name. If the filesystem cannot create one, fail before replacement.
-    _create_hard_link(target, backup)
-    _sync_directory(target.parent)
-    # Detect a delete/recreate that happened while the recovery link was being
-    # made. The link and current pathname must still name the same file before
-    # replacement is attempted; otherwise leave both files untouched.
-    if not _same_file(target, backup):
-        raise OSError(f"Destination was replaced concurrently; the new document remains at {target} and the prior file is at {backup}")
-    try:
-        _rename_replace_windows(temp, target)
-    except OSError:
-        # Keep the link as a recovery copy when a locked file, ACL or filesystem
-        # rejected the replacement. It is safer than guessing what raced.
-        raise
-    _sync_directory(target.parent)
-    displaced = storage.digest(backup.read_bytes())
-    installed = storage.digest(target.read_bytes())
-    if displaced != expected_current:
-        try:
-            _create_hard_link(target, temp)
-            _sync_directory(target.parent)
-            _rename_replace_windows(backup, target)
-            _sync_directory(target.parent)
-        except OSError as error:
-            raise OSError(f"Concurrent document content is preserved in {backup}; destination is {target}") from error
-        raise OSError("Concurrent document changes were restored to the destination.")
-    if installed != desired:
-        raise OSError(f"The restored file changed during replacement; displaced bytes are in {backup}")
-    # Keep the displaced inode reachable. An external writer can still hold a
-    # writable handle to it after the path has been replaced and after hashing.
-    # The journal maps this recovery name back to the document.
-
-
-def _same_file(first, second):
-    """Compare filesystem identity without relying on file contents alone."""
-    a, b = Path(first).stat(), Path(second).stat()
-    return (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
+    _create_hard_link(temp, destination)  # CreateHardLinkW is atomic and fails if the name exists.
+    _sync_directory(destination.parent)
+    if storage.digest(destination.read_bytes()) != desired:
+        raise OSError(f"Restore copy changed during installation; preserved at {destination}")
+    temp.unlink()
+    _sync_directory(destination.parent)
+    return destination
 
 
 def cleanup_restore_artifacts(root):
@@ -550,47 +539,15 @@ def cleanup_restore_artifacts(root):
                 _sync_directory(pending.parent)
                 removed.append(pending)
                 recovery = journal.parent / recovery_name
-                if not recovery.exists() and not recovery.is_symlink():
+                copy_name = record.get("restore_copy")
+                copy_exists = (isinstance(copy_name, str) and Path(copy_name).name == copy_name and
+                               (journal.parent / copy_name).exists())
+                if not copy_exists and not recovery.exists() and not recovery.is_symlink():
                     journal.unlink()
                     _sync_directory(journal.parent)
         except (KeyError, TypeError, ValueError, OSError, json.JSONDecodeError):
             continue
     return removed
-
-
-def _rename_replace_windows(source, destination):
-    """Atomically rename a same-directory file handle over an existing path."""
-    import ctypes
-
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    create = kernel.CreateFileW
-    create.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
-                       ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
-    create.restype = ctypes.c_void_p
-    handle = create(str(source), 0x80000000 | 0x40000000 | 0x00010000,
-                    0x1 | 0x2 | 0x4, None, 3, 0x80, None)  # GENERIC_READ|WRITE|DELETE
-    invalid = ctypes.c_void_p(-1).value
-    if handle in (None, invalid):
-        raise ctypes.WinError(ctypes.get_last_error())
-    try:
-        name = str(destination).encode("utf-16-le") + b"\0\0"
-        class RenameInfoEx(ctypes.Structure):
-            _fields_ = [("Flags", ctypes.c_uint32), ("RootDirectory", ctypes.c_void_p),
-                        ("FileNameLength", ctypes.c_uint32), ("FileName", ctypes.c_wchar * 1)]
-        offset = RenameInfoEx.FileName.offset
-        buffer = ctypes.create_string_buffer(offset + len(name))
-        info = ctypes.cast(buffer, ctypes.POINTER(RenameInfoEx)).contents
-        info.Flags = 0x1  # FILE_RENAME_FLAG_REPLACE_IF_EXISTS
-        info.RootDirectory = None
-        info.FileNameLength = len(name) - 2
-        ctypes.memmove(ctypes.addressof(buffer) + offset, name, len(name))
-        rename = kernel.SetFileInformationByHandle
-        rename.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
-        rename.restype = ctypes.c_int
-        if not rename(ctypes.c_void_p(handle), 22, ctypes.byref(buffer), offset + len(name)):
-            raise ctypes.WinError(ctypes.get_last_error())
-    finally:
-        kernel.CloseHandle(ctypes.c_void_p(handle))
 
 
 def _replace_existing_posix(target, temp, expected_current, desired):

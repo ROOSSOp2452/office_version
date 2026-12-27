@@ -1,4 +1,5 @@
 import logging
+import os
 import threading
 import time
 from collections import Counter
@@ -1045,16 +1046,23 @@ class Window(DesktopActions, QMainWindow):
         path = self.versions.currentText()
         if not path:
             return
-        warning = ("This replaces the selected document with the saved version. Unsaved changes to that document may be lost. "
-                   "Other saved versions remain in Version History.")
+        if os.name == "nt":
+            warning = ("Windows will leave the current document in place and create a separate restored copy beside it. "
+                       "Close the document before manually replacing the original with that copy. "
+                       "Other saved versions remain in Version History.")
+        else:
+            warning = ("This replaces the selected document with the saved version. Unsaved changes to that document may be lost. "
+                       "Other saved versions remain in Version History.")
         if self.rows:
             warning = "This project has unsaved document changes. " + warning
         if QMessageBox.question(self, "Restore Version", f"Restore {path} from version #{self.right.currentData()}?\n\n{warning}",
                                 defaultButton=QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
             c = Commit.objects.get(pk=self.right.currentData())
-            def finished(_):
+            def finished(restored):
                 self.tabs.setCurrentIndex(0)
                 self.next_scan = 0
+                if os.name == "nt" and restored and Path(restored) != Path(self.repo.root_path) / path:
+                    self.status.setText(f"Restored copy created: {restored}")
             self.run_job(lambda: service.restore(c,path),finished,"Restoring snapshot…")
 
     def closeEvent(self,event):

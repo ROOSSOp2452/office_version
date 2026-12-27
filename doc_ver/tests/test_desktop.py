@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from tests.test_workflow import doc
+from folio import service
 from django.core.management import call_command
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -15,8 +16,6 @@ from folio.window import Window
 class Desktop(unittest.TestCase):
     def test_save_version_is_local_and_sync_state_is_dynamic(self):
         from django.db import transaction
-        from folio import service
-
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         app = QApplication.instance() or QApplication([])
         call_command("migrate", verbosity=0)
@@ -169,6 +168,8 @@ class Desktop(unittest.TestCase):
             self.assertEqual(session.saved_identity("https://folio.test", "writer", ""), {})
 
     def test_external_edit_commit_compare_restore(self):
+        from folio import service
+
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         app = QApplication.instance() or QApplication([])
         call_command("migrate",verbosity=0)
@@ -211,7 +212,14 @@ class Desktop(unittest.TestCase):
                 with patch.object(QMessageBox,"question",return_value=QMessageBox.StandardButton.Yes):
                     window.restore()
                 wait_for(lambda: window.working.files.count()==1)
-                self.assertEqual(path.read_bytes(),original)
+                if os.name == "nt":
+                    self.assertEqual(path.read_bytes(), final)
+                    restored_copy = next(candidate for candidate in Path(temp).glob("*.docx")
+                                         if candidate != path and "(restored " in candidate.name)
+                    self.assertEqual(restored_copy.read_bytes(), original)
+                    return
+                else:
+                    self.assertEqual(path.read_bytes(),original)
                 self.assertEqual(window.right.count(),2)
                 window.tabs.setCurrentIndex(0)
                 window.stash_action.trigger()
