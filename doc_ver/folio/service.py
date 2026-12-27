@@ -1,4 +1,8 @@
 import os
+import json
+import re
+import stat
+import sys
 import tempfile
 from collections import defaultdict
 from pathlib import Path
@@ -244,81 +248,316 @@ def restore(commit, path):
             raise ValueError("Commit the pending edits to this document before restoring.")
     elif head:
         raise ValueError("Commit the pending deletion before restoring this file.")
+    _ensure_local_filesystem(target.parent)
     target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=target.parent, suffix=".tmp", delete=False) as stream:
+    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".folio-restore-", suffix=".pending", delete=False) as stream:
         temp = Path(stream.name)
         stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
     try:
         if head:
+            _preserve_existing_metadata(target, temp)
+        journal = _write_restore_journal(path, target, temp, head.content_hash if head else None, snap.content_hash)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
+    completed = False
+    try:
+        if head:
             _replace_existing(target, temp, head.content_hash, snap.content_hash)
         else:
-            _install_absent(temp, target)
+            _install_absent(temp, target, snap.content_hash)
+        completed = True
     finally:
-        temp.unlink(missing_ok=True)
+        # Platform helpers remove or relabel the temp only after a successful
+        # operation. On failure, leave every candidate in place for recovery.
+        if completed and not head:
+            journal.unlink(missing_ok=True)
+            _sync_directory(target.parent)
 
 
-def _install_absent(temp, target):
-    """Install without replacing a file created after the caller's check."""
+def _preserve_existing_metadata(target, temp):
+    """Keep ownership, access permissions and ACLs when replacing a document."""
     if os.name == "nt":
-        # Windows rename fails when the destination already exists.
-        os.rename(temp, target)
+        import ctypes
+
+        kernel = ctypes.WinDLL("advapi32", use_last_error=True)
+        get_security = kernel.GetFileSecurityW
+        get_security.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_void_p,
+                                 ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]
+        get_security.restype = ctypes.c_int
+        set_security = kernel.SetFileSecurityW
+        set_security.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_void_p]
+        set_security.restype = ctypes.c_int
+        information = 0x4  # DACL; the replacement remains owned by the local user.
+        needed = ctypes.c_uint32()
+        get_security(str(target), information, None, 0, ctypes.byref(needed))
+        if not needed.value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        descriptor = ctypes.create_string_buffer(needed.value)
+        if not get_security(str(target), information, descriptor, needed.value, ctypes.byref(needed)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if not set_security(str(temp), information, descriptor):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return
+    if not sys.platform.startswith("linux"):
+        raise OSError("Cannot preserve document permissions on this POSIX platform")
+    existing = target.stat(follow_symlinks=False)
+    temporary = temp.stat(follow_symlinks=False)
+    if (existing.st_uid, existing.st_gid) != (temporary.st_uid, temporary.st_gid):
+        os.chown(temp, existing.st_uid, existing.st_gid)
+    os.chmod(temp, stat.S_IMODE(existing.st_mode))
+    for name in os.listxattr(target, follow_symlinks=False):
+        value = os.getxattr(target, name, follow_symlinks=False)
+        os.setxattr(temp, name, value, follow_symlinks=False)
+
+
+def _write_restore_journal(relative_path, target, temp, expected_current, desired):
+    """Persist names and digests before changing the destination entry."""
+    suffix = ".pending"
+    identifier = temp.name[len(".folio-restore-"):-len(suffix)]
+    journal = temp.with_name(f".folio-restore-{identifier}.journal")
+    recovery = f".folio-recovery-{identifier}.pending"
+    record = {"target": relative_path, "pending": temp.name, "recovery": recovery,
+              "recovery_candidates": [temp.name, recovery],
+              "expected_current": expected_current, "desired": desired}
+    try:
+        with journal.open("x", encoding="utf-8", newline="\n") as stream:
+            stream.write(json.dumps(record, sort_keys=True) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        _sync_directory(target.parent)
+    except BaseException:
+        journal.unlink(missing_ok=True)
+        raise
+    return journal
+
+
+def _ensure_local_filesystem(directory):
+    """Reject known remote/shared filesystems whose rename durability is unqualified."""
+    if os.name == "nt":
+        import ctypes
+
+        get_type = ctypes.WinDLL("kernel32", use_last_error=True).GetDriveTypeW
+        get_type.argtypes = [ctypes.c_wchar_p]
+        get_type.restype = ctypes.c_uint32
+        drive_type = get_type(str(Path(directory).anchor))
+        if drive_type != 3:  # DRIVE_FIXED
+            raise OSError("Atomic document restore requires a local fixed Windows volume")
+        return
+    if not sys.platform.startswith("linux"):
+        raise OSError("Atomic document restore is supported only on Windows and Linux")
+    try:
+        mountinfo = Path("/proc/self/mountinfo").read_text(encoding="utf-8")
+    except OSError as error:
+        raise OSError("Cannot establish local filesystem semantics for atomic restore") from error
+    resolved = Path(directory).resolve()
+    best = None
+    for line in mountinfo.splitlines():
+        before, separator, after = line.partition(" - ")
+        fields = before.split()
+        if not separator or len(fields) < 5:
+            continue
+        mountpoint_text = re.sub(r"\\([0-7]{3})", lambda match: chr(int(match.group(1), 8)), fields[4])
+        mountpoint = Path(mountpoint_text)
+        if resolved == mountpoint or mountpoint in resolved.parents:
+            filesystem = after.split()[0] if after.split() else ""
+            if best is None or len(str(mountpoint)) > best[0]:
+                best = (len(str(mountpoint)), filesystem)
+    if best is None:
+        raise OSError("Cannot identify the filesystem containing the document")
+    filesystem = best[1].lower()
+    remote_or_shared = {
+        "nfs", "nfs4", "cifs", "smb3", "9p", "afs", "ceph", "glusterfs",
+        "davfs", "virtiofs", "vboxsf", "hgfs", "drvfs",
+    }
+    if filesystem in remote_or_shared or filesystem.startswith("fuse"):
+        raise OSError(f"Atomic document restore is not qualified on filesystem type {filesystem}")
+
+
+def _install_absent(temp, target, desired):
+    """Install absent paths atomically, without replacing a concurrent creator."""
+    _sync_file(temp)
+    _create_hard_link(temp, target)
+    _sync_directory(target.parent)
+    if storage.digest(target.read_bytes()) != desired or storage.digest(temp.read_bytes()) != desired:
+        raise OSError(f"Installed document failed SHA-256 verification; recovery bytes remain at {temp}")
+    temp.unlink()
+    _sync_directory(target.parent)
+
+
+def _create_hard_link(source, destination):
+    """Create a destination atomically only if it does not already exist."""
+    if os.name == "nt":
+        import ctypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        create_link = kernel.CreateHardLinkW
+        create_link.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_void_p]
+        create_link.restype = ctypes.c_int
+        if not create_link(str(destination), str(source), None):
+            raise ctypes.WinError(ctypes.get_last_error())
     else:
-        # A same-directory hard link is atomic and fails with EEXIST.
-        os.link(temp, target)
-        temp.unlink()
+        os.link(source, destination)
+
+
+def _sync_file(path):
+    """Flush file data before exchanging its directory entry."""
+    if os.name == "nt":
+        with Path(path).open("r+b") as stream:
+            os.fsync(stream.fileno())
+    else:
+        descriptor = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+
+def _sync_directory(directory):
+    """Flush directory-entry changes; fail closed when the OS refuses."""
+    if os.name == "nt":
+        import ctypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        create = kernel.CreateFileW
+        create.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
+                           ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+        create.restype = ctypes.c_void_p
+        handle = create(str(directory), 0x80000000 | 0x40000000, 0x1 | 0x2 | 0x4,
+                        None, 3, 0x02000000, None)  # GENERIC_READ|WRITE, share all, OPEN_EXISTING, BACKUP_SEMANTICS
+        invalid = ctypes.c_void_p(-1).value
+        if handle in (None, invalid):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            if not kernel.FlushFileBuffers(ctypes.c_void_p(handle)):
+                raise ctypes.WinError(ctypes.get_last_error())
+        finally:
+            kernel.CloseHandle(ctypes.c_void_p(handle))
+    elif sys.platform.startswith("linux"):
+        descriptor = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+    else:
+        raise OSError("Atomic restore requires a supported filesystem with directory synchronization")
+
+
+def _renameat2(source, destination, flags):
+    """Linux atomic rename primitive; deliberately has no non-atomic fallback."""
+    if not sys.platform.startswith("linux"):
+        raise OSError("Atomic restore requires Linux renameat2 on POSIX systems")
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    function = getattr(libc, "renameat2", None)
+    if function is None:
+        raise OSError("Atomic restore requires libc renameat2 support")
+    function.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    function.restype = ctypes.c_int
+    result = function(-100, os.fsencode(source), -100, os.fsencode(destination), flags)  # AT_FDCWD
+    if result:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), str(source), str(destination))
 
 
 def _replace_existing_windows(target, temp, expected_current, desired):
     import ctypes
-    from uuid import uuid4
 
-    backup = target.with_name(f".folio-{uuid4().hex}.backup")
-    replace = ctypes.WinDLL("kernel32", use_last_error=True).ReplaceFileW
-    if not replace(str(target), str(temp), str(backup), 0, None, None):
-        raise ctypes.WinError(ctypes.get_last_error())
-    if storage.digest(backup.read_bytes()) != expected_current:
-        raise OSError(f"A simultaneous edit was preserved in {backup}")
-    if storage.digest(target.read_bytes()) != desired:
+    identifier = temp.name[len(".folio-restore-"):-len(".pending")]
+    backup = target.with_name(f".folio-recovery-{identifier}.pending")
+    _sync_file(temp)
+    _sync_file(target)
+    # A hard link preserves the displaced inode without changing the target
+    # name. If the filesystem cannot create one, fail before replacement.
+    _create_hard_link(target, backup)
+    _sync_directory(target.parent)
+    try:
+        _rename_replace_windows(temp, target)
+    except OSError:
+        # Keep the link as a recovery copy when a locked file, ACL or filesystem
+        # rejected the replacement. It is safer than guessing what raced.
+        raise
+    _sync_directory(target.parent)
+    displaced = storage.digest(backup.read_bytes())
+    installed = storage.digest(target.read_bytes())
+    if displaced != expected_current:
+        try:
+            _create_hard_link(target, temp)
+            _sync_directory(target.parent)
+            _rename_replace_windows(backup, target)
+            _sync_directory(target.parent)
+        except OSError as error:
+            raise OSError(f"Concurrent document content is preserved in {backup}; destination is {target}") from error
+        raise OSError("Concurrent document changes were restored to the destination.")
+    if installed != desired:
         raise OSError(f"The restored file changed during replacement; displaced bytes are in {backup}")
-    backup.unlink()
+    # Keep the displaced inode reachable. An external writer can still hold a
+    # writable handle to it after the path has been replaced and after hashing.
+    # The journal maps this recovery name back to the document.
+
+
+def _rename_replace_windows(source, destination):
+    """Atomically rename a same-directory file handle over an existing path."""
+    import ctypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
+                       ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+    create.restype = ctypes.c_void_p
+    handle = create(str(source), 0x80000000 | 0x40000000 | 0x00010000,
+                    0x1 | 0x2 | 0x4, None, 3, 0x80, None)  # GENERIC_READ|WRITE|DELETE
+    invalid = ctypes.c_void_p(-1).value
+    if handle in (None, invalid):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        name = str(destination).encode("utf-16-le") + b"\0\0"
+        class RenameInfoEx(ctypes.Structure):
+            _fields_ = [("Flags", ctypes.c_uint32), ("RootDirectory", ctypes.c_void_p),
+                        ("FileNameLength", ctypes.c_uint32), ("FileName", ctypes.c_wchar * 1)]
+        offset = RenameInfoEx.FileName.offset
+        buffer = ctypes.create_string_buffer(offset + len(name))
+        info = ctypes.cast(buffer, ctypes.POINTER(RenameInfoEx)).contents
+        info.Flags = 0x1  # FILE_RENAME_FLAG_REPLACE_IF_EXISTS
+        info.RootDirectory = None
+        info.FileNameLength = len(name) - 2
+        ctypes.memmove(ctypes.addressof(buffer) + offset, name, len(name))
+        rename = kernel.SetFileInformationByHandle
+        rename.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+        rename.restype = ctypes.c_int
+        if not rename(ctypes.c_void_p(handle), 22, ctypes.byref(buffer), offset + len(name)):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        kernel.CloseHandle(ctypes.c_void_p(handle))
 
 
 def _replace_existing_posix(target, temp, expected_current, desired):
-    from uuid import uuid4
-
-    backup = target.with_name(f".folio-{uuid4().hex}.backup")
-    os.rename(target, backup)
-    if storage.digest(backup.read_bytes()) != expected_current:
-        # Reattach the moved file only if nobody has created a replacement.
+    _sync_file(temp)
+    _sync_file(target)
+    _renameat2(temp, target, 2)  # RENAME_EXCHANGE: both names remain present throughout.
+    _sync_directory(target.parent)
+    displaced = storage.digest(temp.read_bytes())
+    installed = storage.digest(target.read_bytes())
+    if displaced != expected_current:
         try:
-            os.link(backup, target)
-        except FileExistsError:
-            pass
-        else:
-            backup.unlink()
-            raise OSError("The document changed during restore; its current bytes were preserved.")
-        raise OSError(f"A simultaneous edit was preserved in {backup}")
-    try:
-        # Unlike rename/replace, link will never overwrite a concurrent creator.
-        os.link(temp, target)
-    except OSError as error:
-        _reattach_backup_if_absent(backup, target)
-        raise OSError(f"Restore did not replace a concurrent file; previous bytes are in {backup}") from error
-    if storage.digest(target.read_bytes()) != desired:
-        raise OSError(f"The restored file changed during replacement; previous bytes are in {backup}")
-    backup.unlink()
+            _renameat2(temp, target, 2)
+            _sync_directory(target.parent)
+        except OSError as error:
+            if temp.exists():
+                raise OSError(f"Concurrent document content is preserved at {target}; recovery copy: {temp}") from error
+            raise OSError(f"Concurrent document content is preserved at {temp}") from error
+        raise OSError("Concurrent document changes were restored to the destination.")
+    if installed != desired:
+        raise OSError(f"The restored file changed during replacement; displaced bytes are preserved in {temp}")
+    identifier = temp.name[len(".folio-restore-"):-len(".pending")]
+    recovery = target.with_name(f".folio-recovery-{identifier}.pending")
+    _create_hard_link(temp, recovery)
+    _sync_directory(target.parent)
     temp.unlink()
-
-
-def _reattach_backup_if_absent(backup, target):
-    try:
-        os.link(backup, target)
-    except OSError:
-        # Keep the uniquely named backup when another file occupies the path.
-        return
-    backup.unlink()
+    _sync_directory(target.parent)
 
 
 def _replace_existing(target, temp, expected_current, desired):

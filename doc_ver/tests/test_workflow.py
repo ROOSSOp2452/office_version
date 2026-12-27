@@ -1,10 +1,13 @@
 import os
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
-from unittest import skipUnless
+from unittest import skipUnless, mock
+import csv
+import json
 from io import BytesIO
 from pathlib import Path
 from zipfile import BadZipFile
@@ -21,6 +24,10 @@ from docx import Document
 from folio import service, storage, working_copy
 from folio.documents import compare
 from folio.monitor import observe
+
+WINDOWS_SYSTEM32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+ICACLS = WINDOWS_SYSTEM32 / "icacls.exe"
+WHOAMI = WINDOWS_SYSTEM32 / "whoami.exe"
 
 
 def doc(*paragraphs):
@@ -192,58 +199,270 @@ class Workflow(unittest.TestCase):
             service.restore(self.baseline,self.path.name)
         self.assertEqual(self.path.read_bytes(),pending)
 
-    def test_posix_restore_replaces_expected_bytes_and_verifies_hash(self):
+    @staticmethod
+    def _mock_exchange(source, destination, flags):
+        # Portable test double for Linux renameat2(RENAME_EXCHANGE). Native
+        # Linux acceptance must exercise the real syscall and filesystem.
+        intermediary = source.with_name(source.name + ".swap")
+        os.rename(source, intermediary)
+        os.rename(destination, source)
+        os.rename(intermediary, destination)
+
+    @mock.patch("folio.service._sync_directory")
+    @mock.patch("folio.service._sync_file")
+    @mock.patch("folio.service._renameat2")
+    def test_posix_exchange_restores_exact_bytes(self, exchange, _sync_file, _sync_directory):
         from folio.service import _replace_existing_posix
 
         target = self.root / "restore-target"
-        temp = self.root / "restore-temp"
+        temp = self.root / ".folio-restore-test.pending"
         current, desired = b"committed current bytes", b"older snapshot bytes"
         target.write_bytes(current)
         temp.write_bytes(desired)
+        exchange.side_effect = self._mock_exchange
         _replace_existing_posix(target, temp, storage.digest(current), storage.digest(desired))
         self.assertEqual(storage.digest(target.read_bytes()), storage.digest(desired))
         self.assertFalse(temp.exists())
-        self.assertFalse(list(self.root.glob(".folio-*.backup")))
+        recovery = target.with_name(".folio-recovery-test.pending")
+        self.assertEqual(recovery.read_bytes(), current)
+        exchange.assert_called_once_with(temp, target, 2)
 
-    def test_posix_restore_does_not_overwrite_concurrent_creator(self):
-        from unittest.mock import patch
+    @mock.patch("folio.service._sync_directory")
+    @mock.patch("folio.service._sync_file")
+    @mock.patch("folio.service._renameat2")
+    def test_posix_exchange_detects_writer_before_exchange_and_restores_it(self, exchange, _sync_file, _sync_directory):
         from folio.service import _replace_existing_posix
 
         target = self.root / "restore-target"
-        temp = self.root / "restore-temp"
-        current, desired, concurrent = b"committed current bytes", b"older snapshot bytes", b"concurrent user bytes"
-        target.write_bytes(current)
+        temp = self.root / ".folio-restore-test.pending"
+        desired, concurrent = b"older snapshot bytes", b"concurrent user bytes"
+        target.write_bytes(concurrent)
         temp.write_bytes(desired)
-        real_link = os.link
-
-        def concurrent_link(source, destination):
-            if Path(source) == temp and Path(destination) == target:
-                target.write_bytes(concurrent)
-            return real_link(source, destination)
-
-        with patch("folio.service.os.link", side_effect=concurrent_link):
-            with self.assertRaisesRegex(OSError, "concurrent file"):
-                _replace_existing_posix(target, temp, storage.digest(current), storage.digest(desired))
+        exchange.side_effect = self._mock_exchange
+        with self.assertRaisesRegex(OSError, "Concurrent document changes"):
+            _replace_existing_posix(target, temp, storage.digest(b"expected old bytes"), storage.digest(desired))
         self.assertEqual(target.read_bytes(), concurrent)
-        backups = list(self.root.glob(".folio-*.backup"))
-        self.assertEqual(len(backups), 1)
-        self.assertEqual(backups[0].read_bytes(), current)
+        self.assertEqual(temp.read_bytes(), desired)
+        self.assertEqual(exchange.call_count, 2)
 
-    def test_posix_restore_permission_failure_keeps_recovery_copy(self):
-        from unittest.mock import patch
+    @mock.patch("folio.service._sync_directory")
+    @mock.patch("folio.service._sync_file")
+    @mock.patch("folio.service._renameat2")
+    def test_posix_exchange_detects_writer_during_exchange_and_keeps_both_versions(self, exchange, _sync_file, _sync_directory):
         from folio.service import _replace_existing_posix
 
         target = self.root / "restore-target"
-        temp = self.root / "restore-temp"
+        temp = self.root / ".folio-restore-test.pending"
         current, desired = b"committed current bytes", b"older snapshot bytes"
         target.write_bytes(current)
         temp.write_bytes(desired)
-        with patch("folio.service.os.link", side_effect=PermissionError("read-only directory")):
-            with self.assertRaisesRegex(OSError, "previous bytes are in"):
+        def exchange_then_write(source, destination, flags):
+            self._mock_exchange(source, destination, flags)
+            destination.write_bytes(b"concurrent writer during replacement")
+        exchange.side_effect = exchange_then_write
+        with self.assertRaisesRegex(OSError, "changed during replacement"):
+            _replace_existing_posix(target, temp, storage.digest(current), storage.digest(desired))
+        self.assertEqual(target.read_bytes(), b"concurrent writer during replacement")
+        self.assertEqual(temp.read_bytes(), current)
+
+    @mock.patch("folio.service._sync_directory")
+    @mock.patch("folio.service._renameat2")
+    def test_posix_replace_failure_keeps_original_and_temp(self, rename, _sync_directory):
+        from folio.service import _replace_existing_posix
+
+        target = self.root / "restore-target"
+        temp = self.root / ".folio-restore-test.pending"
+        current, desired = b"committed current bytes", b"older snapshot bytes"
+        target.write_bytes(current)
+        temp.write_bytes(desired)
+        rename.side_effect = PermissionError("read-only directory")
+        with self.assertRaises(PermissionError):
+            _replace_existing_posix(target, temp, storage.digest(current), storage.digest(desired))
+        self.assertEqual(target.read_bytes(), current)
+        self.assertEqual(temp.read_bytes(), desired)
+
+    @mock.patch("folio.service._sync_directory")
+    @mock.patch("folio.service._create_hard_link")
+    def test_absent_install_does_not_overwrite_concurrent_creator(self, link, _sync_directory):
+        from folio.service import _install_absent
+
+        target = self.root / "restore-target"
+        temp = self.root / ".folio-restore-test.pending"
+        temp.write_bytes(b"restored bytes")
+        def concurrent_create(source, destination):
+            destination.write_bytes(b"concurrent creator")
+            raise FileExistsError(str(destination))
+        link.side_effect = concurrent_create
+        with self.assertRaises(FileExistsError):
+            _install_absent(temp, target, storage.digest(b"restored bytes"))
+        self.assertEqual(target.read_bytes(), b"concurrent creator")
+        self.assertEqual(temp.read_bytes(), b"restored bytes")
+
+    @mock.patch("folio.service._sync_directory")
+    @mock.patch("folio.service._sync_file")
+    @mock.patch("folio.service._renameat2")
+    def test_posix_interruption_after_exchange_keeps_displaced_document(self, exchange, _sync_file, sync_directory):
+        from folio.service import _replace_existing_posix
+
+        target = self.root / "restore-target"
+        temp = self.root / ".folio-restore-interrupted.pending"
+        current, desired = b"committed current bytes", b"older snapshot bytes"
+        target.write_bytes(current)
+        temp.write_bytes(desired)
+        exchange.side_effect = self._mock_exchange
+        sync_directory.side_effect = OSError("simulated power interruption after exchange")
+        with self.assertRaisesRegex(OSError, "power interruption"):
+            _replace_existing_posix(target, temp, storage.digest(current), storage.digest(desired))
+        self.assertEqual(target.read_bytes(), desired)
+        self.assertEqual(temp.read_bytes(), current)
+
+    @mock.patch("folio.service._sync_directory")
+    @mock.patch("folio.service._sync_file")
+    @mock.patch("folio.service._renameat2")
+    def test_posix_destination_exists_at_exchange_boundary(self, exchange, _sync_file, _sync_directory):
+        from folio.service import _replace_existing_posix
+
+        target = self.root / "restore-target"
+        temp = self.root / ".folio-restore-test.pending"
+        current, desired = b"current", b"desired"
+        target.write_bytes(current)
+        temp.write_bytes(desired)
+        def observe_exchange(source, destination, flags):
+            self.assertTrue(destination.exists())
+            self.assertEqual(destination.read_bytes(), current)
+            self._mock_exchange(source, destination, flags)
+            self.assertTrue(destination.exists())
+            self.assertEqual(destination.read_bytes(), desired)
+        exchange.side_effect = observe_exchange
+        _replace_existing_posix(target, temp, storage.digest(current), storage.digest(desired))
+        self.assertTrue(target.exists())
+
+    def test_posix_permission_denial_is_fail_closed(self):
+        from folio.service import _replace_existing_posix
+
+        target = self.root / "restore-target"
+        temp = self.root / ".folio-restore-test.pending"
+        current, desired = b"current", b"desired"
+        target.write_bytes(current)
+        temp.write_bytes(desired)
+        with mock.patch("folio.service._sync_file", side_effect=PermissionError("permission denied")):
+            with self.assertRaises(PermissionError):
                 _replace_existing_posix(target, temp, storage.digest(current), storage.digest(desired))
-        backups = list(self.root.glob(".folio-*.backup"))
-        self.assertEqual(len(backups), 1)
-        self.assertEqual(backups[0].read_bytes(), current)
+        self.assertEqual(target.read_bytes(), current)
+        self.assertEqual(temp.read_bytes(), desired)
+
+    @skipUnless(sys.platform.startswith("linux"), "Linux mount information is platform-specific")
+    def test_linux_remote_mount_is_rejected_before_restore_mutation(self):
+        from folio.service import _ensure_local_filesystem
+
+        mountinfo = "36 25 0:32 / /mnt/docver rw,relatime - nfs4 server:/share rw\n"
+        with mock.patch("folio.service.Path.read_text", return_value=mountinfo):
+            with self.assertRaisesRegex(OSError, "not qualified on filesystem type nfs4"):
+                _ensure_local_filesystem(Path("/mnt/docver/repository"))
+
+    @skipUnless(sys.platform.startswith("linux"), "Linux file metadata is platform-specific")
+    def test_linux_restore_preserves_mode_owner_group_and_xattrs(self):
+        root = self.root / "metadata-repository"
+        root.mkdir()
+        path = root / "Document.docx"
+        path.write_bytes(doc("Original metadata document"))
+        path.chmod(0o640)
+        attr = "user.docver_restore_test"
+        try:
+            os.setxattr(path, attr, b"preserve-me")
+        except OSError:
+            attr = None
+        repository = service.initialize(root)
+        baseline = repository.commit_set.get()
+        ownership = (path.stat().st_uid, path.stat().st_gid)
+        path.write_bytes(doc("Current metadata document"))
+        service.record(repository, "Current metadata head")
+        service.restore(baseline, path.name)
+        metadata = path.stat()
+        self.assertEqual(stat.S_IMODE(metadata.st_mode), 0o640)
+        self.assertEqual((metadata.st_uid, metadata.st_gid), ownership)
+        if attr:
+            self.assertEqual(os.getxattr(path, attr), b"preserve-me")
+
+    @skipUnless(sys.platform.startswith("linux"), "native Linux renameat2 is required")
+    def test_linux_native_exchange_keeps_destination_present_and_hashes_exact(self):
+        from folio.service import _replace_existing_posix
+
+        target = self.root / "restore-target"
+        temp = self.root / ".folio-restore-native.pending"
+        current, desired = b"current native bytes", b"exact older bytes"
+        target.write_bytes(current)
+        temp.write_bytes(desired)
+        observed_missing = threading.Event()
+        stop = threading.Event()
+
+        def watch_destination():
+            while not stop.is_set():
+                if not target.exists():
+                    observed_missing.set()
+                    return
+
+        watcher = threading.Thread(target=watch_destination)
+        watcher.start()
+        try:
+            _replace_existing_posix(target, temp, storage.digest(current), storage.digest(desired))
+        finally:
+            stop.set()
+            watcher.join(timeout=2)
+        self.assertFalse(observed_missing.is_set())
+        self.assertEqual(storage.digest(target.read_bytes()), storage.digest(desired))
+
+    @skipUnless(sys.platform.startswith("linux") and os.geteuid() != 0,
+                "native Linux permission test needs an unprivileged user")
+    def test_linux_native_directory_permission_denial_preserves_both_files(self):
+        from folio.service import _replace_existing_posix
+
+        folder = self.root / "read-only-dir"
+        folder.mkdir()
+        target, temp = folder / "document.docx", folder / ".folio-restore-native.pending"
+        current, desired = b"current native bytes", b"older native bytes"
+        target.write_bytes(current)
+        temp.write_bytes(desired)
+        folder.chmod(0o555)
+        try:
+            with self.assertRaises(PermissionError):
+                _replace_existing_posix(target, temp, storage.digest(current), storage.digest(desired))
+            self.assertEqual(target.read_bytes(), current)
+            self.assertEqual(temp.read_bytes(), desired)
+        finally:
+            folder.chmod(0o755)
+
+    @skipUnless(sys.platform.startswith("linux"), "native Linux renameat2 is required")
+    def test_linux_interruption_after_exchange_leaves_recoverable_displaced_file(self):
+        from folio.service import _replace_existing_posix
+
+        target = self.root / "restore-target"
+        temp = self.root / ".folio-restore-interrupted.pending"
+        current, desired = b"current native bytes", b"older native bytes"
+        target.write_bytes(current)
+        temp.write_bytes(desired)
+        with mock.patch("folio.service._sync_directory", side_effect=[None, OSError("injected interruption")]):
+            with self.assertRaisesRegex(OSError, "injected interruption"):
+                _replace_existing_posix(target, temp, storage.digest(current), storage.digest(desired))
+        self.assertEqual(target.read_bytes(), desired)
+        self.assertEqual(temp.read_bytes(), current)
+
+    @skipUnless(sys.platform.startswith("linux"), "native Linux link behavior is required")
+    def test_linux_absent_install_race_never_overwrites_concurrent_creator(self):
+        from folio.service import _install_absent
+
+        target = self.root / "restore-target"
+        temp = self.root / ".folio-restore-native.pending"
+        temp.write_bytes(b"restored bytes")
+        real_link = os.link
+        def concurrent_create(source, destination):
+            destination.write_bytes(b"concurrent creator")
+            return real_link(source, destination)
+        with mock.patch("folio.service.os.link", side_effect=concurrent_create):
+            with self.assertRaises(FileExistsError):
+                _install_absent(temp, target, storage.digest(b"restored bytes"))
+        self.assertEqual(target.read_bytes(), b"concurrent creator")
+        self.assertEqual(temp.read_bytes(), b"restored bytes")
 
     @skipUnless(os.name == "nt", "Windows file locking is platform-specific")
     def test_locked_windows_restore_fails_without_losing_current_bytes(self):
@@ -264,6 +483,217 @@ class Workflow(unittest.TestCase):
                 locked.seek(0)
                 msvcrt.locking(locked.fileno(), msvcrt.LK_UNLCK, len(current))
         self.assertEqual(target.read_bytes(), current)
+
+    @skipUnless(os.name == "nt" and ICACLS.is_file() and WHOAMI.is_file(), "Windows ACL tools are required")
+    def test_windows_acl_denial_fails_without_replacing_destination(self):
+        target = self.root / "restore-target"
+        temp = self.root / ".folio-restore-test.pending"
+        current, desired = b"current bytes", b"desired bytes"
+        target.write_bytes(current)
+        temp.write_bytes(desired)
+        identity = next(csv.reader(subprocess.check_output(
+            [str(WHOAMI), "/user", "/fo", "csv", "/nh"], text=True, encoding="utf-8").splitlines()))
+        sid = identity[-1]
+        deny = subprocess.run([str(ICACLS), str(target), "/deny", f"*{sid}:(D)"],
+                              capture_output=True, text=True)
+        if deny.returncode:
+            self.skipTest("Current Windows account cannot set a temporary deny ACL: " + deny.stderr.strip())
+        try:
+            with self.assertRaises(OSError):
+                service._replace_existing_windows(target, temp, storage.digest(current), storage.digest(desired))
+        finally:
+            subprocess.run([str(ICACLS), str(target), "/remove:d", f"*{sid}"],
+                           capture_output=True, text=True)
+        self.assertEqual(target.read_bytes(), current)
+
+    @skipUnless(os.name == "nt" and ICACLS.is_file(), "Windows icacls is required")
+    def test_windows_restore_preserves_explicit_file_acl(self):
+        self.path.write_bytes(doc("Current ACL document"))
+        service.record(self.repo, "Current ACL head")
+        sid = "S-1-5-32-546"  # Builtin Guests; no membership or login is required.
+        grant = subprocess.run([str(ICACLS), str(self.path), "/grant", f"*{sid}:(R)"],
+                               capture_output=True, text=True)
+        if grant.returncode:
+            self.skipTest("Could not set a disposable explicit ACL on the test document")
+        service.restore(self.baseline, self.path.name)
+        acl = subprocess.check_output([str(ICACLS), str(self.path)], text=True, encoding="utf-8")
+        # icacls renders this well-known SID as its localized account name.
+        self.assertRegex(acl, r"BUILTIN\\Guests:\(R\)")
+
+    @skipUnless(os.name == "nt", "Windows handle-based rename is platform-specific")
+    def test_windows_concurrent_writer_before_replace_is_restored_to_destination(self):
+        target = self.root / "restore-target"
+        temp = self.root / ".folio-restore-test.pending"
+        expected, concurrent, desired = b"expected head", b"concurrent edit", b"older snapshot"
+        target.write_bytes(concurrent)
+        temp.write_bytes(desired)
+        with self.assertRaisesRegex(OSError, "Concurrent document changes"):
+            service._replace_existing_windows(target, temp, storage.digest(expected), storage.digest(desired))
+        self.assertEqual(target.read_bytes(), concurrent)
+        self.assertEqual(temp.read_bytes(), desired)
+        self.assertFalse(list(self.root.glob(".folio-recovery-*.pending")))
+
+    @skipUnless(os.name == "nt", "Windows handle-based rename is platform-specific")
+    def test_windows_concurrent_writer_during_replace_is_preserved(self):
+        target = self.root / "restore-target"
+        temp = self.root / ".folio-restore-test.pending"
+        current, concurrent, desired = b"current", b"concurrent writer", b"desired"
+        target.write_bytes(current)
+        temp.write_bytes(desired)
+        digest = storage.digest
+        injected = False
+        def digest_with_concurrent_write(value):
+            nonlocal injected
+            result = digest(value)
+            if not injected:
+                injected = True
+                target.write_bytes(concurrent)
+            return result
+        with mock.patch("folio.service.storage.digest", side_effect=digest_with_concurrent_write):
+            with self.assertRaisesRegex(OSError, "changed during replacement"):
+                service._replace_existing_windows(target, temp, digest(current), digest(desired))
+        self.assertEqual(target.read_bytes(), concurrent)
+        recovery = list(self.root.glob(".folio-recovery-*.pending"))
+        self.assertEqual(len(recovery), 1)
+        self.assertEqual(recovery[0].read_bytes(), current)
+
+    @skipUnless(os.name == "nt", "Windows handle-based rename is platform-specific")
+    def test_windows_interruption_after_replace_keeps_recovery_copy(self):
+        target = self.root / "restore-target"
+        temp = self.root / ".folio-restore-test.pending"
+        current, desired = b"current", b"desired"
+        target.write_bytes(current)
+        temp.write_bytes(desired)
+        with mock.patch("folio.service._sync_directory", side_effect=[None, OSError("injected interruption")]):
+            with self.assertRaisesRegex(OSError, "injected interruption"):
+                service._replace_existing_windows(target, temp, storage.digest(current), storage.digest(desired))
+        self.assertEqual(target.read_bytes(), desired)
+        recovery = list(self.root.glob(".folio-recovery-*.pending"))
+        self.assertEqual(len(recovery), 1)
+        self.assertEqual(recovery[0].read_bytes(), current)
+
+    def test_restore_interruption_keeps_recovery_manifest_and_displaced_bytes(self):
+        self.path.write_bytes(doc("New committed version"))
+        service.record(self.repo, "Commit current document")
+        current = self.path.read_bytes()
+        desired = self.first
+        calls_before_post_replace_sync = [None, None] if os.name == "nt" else [None]
+        calls_before_post_replace_sync.append(OSError("injected interruption after atomic replacement"))
+        with mock.patch("folio.service._sync_directory", side_effect=calls_before_post_replace_sync):
+            with self.assertRaisesRegex(OSError, "injected interruption"):
+                service.restore(self.baseline, self.path.name)
+        self.assertEqual(self.path.read_bytes(), desired)
+        journals = list(self.root.glob(".folio-restore-*.journal"))
+        self.assertEqual(len(journals), 1)
+        record = json.loads(journals[0].read_text(encoding="utf-8"))
+        self.assertEqual(record["target"], self.path.name)
+        recovery = self.root / record["pending"]
+        if not recovery.exists():
+            recovery = self.root / record["recovery"]
+        self.assertEqual(storage.digest(recovery.read_bytes()), storage.digest(current))
+
+    def test_child_process_termination_after_restore_keeps_journal_and_displaced_bytes(self):
+        current = doc("Current committed bytes before process termination")
+        self.path.write_bytes(current)
+        service.record(self.repo, "Current document before child-process interruption")
+        desired = self.first
+        child = '''
+import os, sys, django
+os.environ["DJANGO_SETTINGS_MODULE"] = "folio.settings"
+django.setup()
+from folio import service
+from folio.models import Commit
+target = sys.argv[1]
+commit = Commit.objects.get(pk=int(sys.argv[2]))
+calls = 0
+def interrupt(_directory):
+    global calls
+    calls += 1
+    if (os.name == "nt" and calls == 3) or (os.name != "nt" and calls == 2):
+        os._exit(73)
+service._sync_directory = interrupt
+service.restore(commit, os.path.basename(target))
+'''
+        result = subprocess.run([sys.executable, "-c", child, str(self.path), str(self.baseline.pk)],
+                                cwd=Path(__file__).resolve().parents[1], timeout=30)
+        self.assertEqual(result.returncode, 73)
+        self.assertEqual(self.path.read_bytes(), desired)
+        journals = list(self.root.glob(".folio-restore-*.journal"))
+        self.assertEqual(len(journals), 1)
+        record = json.loads(journals[0].read_text(encoding="utf-8"))
+        self.assertEqual(record["target"], self.path.name)
+        candidates = [self.root / name for name in record["recovery_candidates"]]
+        existing = [candidate for candidate in candidates if candidate.exists()]
+        self.assertTrue(existing)
+        self.assertIn(storage.digest(current), [storage.digest(path.read_bytes()) for path in existing])
+
+    @skipUnless(os.name == "nt", "Windows handle-based rename is platform-specific")
+    def test_windows_destination_remains_present_during_repeated_replacements(self):
+        target = self.root / "restore-target"
+        current = b"version zero"
+        target.write_bytes(current)
+        missing = threading.Event()
+        stop = threading.Event()
+        def watch():
+            while not stop.is_set():
+                if not target.exists():
+                    missing.set()
+                    return
+        watcher = threading.Thread(target=watch)
+        watcher.start()
+        try:
+            for index in range(20):
+                desired = f"version {index + 1}".encode()
+                temp = self.root / f".folio-restore-{index}.pending"
+                temp.write_bytes(desired)
+                service._replace_existing_windows(target, temp, storage.digest(current), storage.digest(desired))
+                current = desired
+        finally:
+            stop.set()
+            watcher.join(timeout=2)
+        self.assertFalse(missing.is_set())
+
+    def test_restore_docx_xlsx_and_pptx_exact_bytes(self):
+        from openpyxl import Workbook, load_workbook
+        from pptx import Presentation
+        from pptx.util import Inches
+
+        root = self.root / "office-formats"
+        root.mkdir()
+        word_path = root / "One.docx"
+        word_path.write_bytes(doc("Original Word"))
+        workbook = Workbook()
+        workbook.active["A1"] = "Original Excel"
+        excel_path = root / "Two.xlsx"
+        workbook.save(excel_path)
+        presentation = Presentation()
+        slide = presentation.slides.add_slide(presentation.slide_layouts[5])
+        slide.shapes.add_textbox(Inches(1), Inches(1), Inches(4), Inches(1)).text_frame.text = "Original PowerPoint"
+        ppt_path = root / "Three.pptx"
+        presentation.save(ppt_path)
+        originals = {path: path.read_bytes() for path in (word_path, excel_path, ppt_path)}
+        repository = service.initialize(root)
+        baseline = repository.commit_set.get()
+
+        changed_word = doc("Modified Word")
+        word_path.write_bytes(changed_word)
+        workbook = load_workbook(excel_path)
+        workbook.active["A1"] = "Modified Excel"
+        workbook.save(excel_path)
+        presentation = Presentation(ppt_path)
+        presentation.slides[0].shapes[-1].text_frame.text = "Modified PowerPoint"
+        presentation.save(ppt_path)
+        service.record(repository, "Modify all Office packages")
+
+        for path in originals:
+            with self.subTest(path=path.suffix):
+                service.restore(baseline, path.name)
+                restored = path.read_bytes()
+                self.assertEqual(storage.digest(restored), storage.digest(originals[path]))
+                self.assertEqual(restored, originals[path])
+        self.assertFalse(list(root.glob(".folio-restore-*.pending")))
+        self.assertEqual(len(list(root.glob(".folio-recovery-*.pending"))), 3)
+        self.assertEqual(len(list(root.glob(".folio-restore-*.journal"))), 3)
 
     def test_line_move_and_delete(self):
         rows = compare(doc("A","B","C","Drop"),doc("B","C","A"))
