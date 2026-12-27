@@ -72,6 +72,7 @@ class Workflow(unittest.TestCase):
             (self.root / name).write_bytes(b"internal")
         self.assertFalse(any(supported(self.root / name) for name in internal))
         self.assertEqual(set(inventory(self.root)), {self.path.name})
+        self.assertEqual(service.scan(self.repo), [])
 
     def test_recovery_cleanup_removes_only_verified_unapplied_temp(self):
         (self.root / ".folio-restore-safe.pending").write_bytes(b"older")
@@ -92,6 +93,19 @@ class Workflow(unittest.TestCase):
             "desired": storage.digest(b"older")}), encoding="utf-8")
         self.assertEqual(service.cleanup_restore_artifacts(self.root), [])
         self.assertEqual((self.root / ".folio-restore-unsafe.pending").read_bytes(), b"older")
+
+    def test_recovery_cleanup_rejects_journal_for_artifact_in_another_directory(self):
+        nested = self.root / "nested"
+        nested.mkdir()
+        artifact = nested / ".folio-restore-cross.pending"
+        artifact.write_bytes(b"user data")
+        (self.root / ".folio-restore-cross.journal").write_text(json.dumps({
+            "target": self.path.name, "pending": artifact.name,
+            "recovery": ".folio-recovery-cross.pending",
+            "expected_current": storage.digest(self.first), "desired": storage.digest(b"user data")
+        }), encoding="utf-8")
+        self.assertEqual(service.cleanup_restore_artifacts(self.root), [])
+        self.assertEqual(artifact.read_bytes(), b"user data")
 
     def test_partial_word_commit_preserves_unchecked_working_edits(self):
         working = doc("Edited draft", "Changed too", "One", "Two")
@@ -582,6 +596,46 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), concurrent)
         self.assertEqual(restored.read_bytes(), self.first)
         self.assertNotEqual(restored, self.path)
+
+    def test_restore_copy_collision_after_name_selection_preserves_concurrent_file(self):
+        target = self.root / "restore-target"
+        temp = self.root / ".folio-restore-race.pending"
+        current, desired, concurrent = b"current", b"desired", b"new document"
+        target.write_bytes(current)
+        temp.write_bytes(desired)
+
+        def concurrent_create(source, destination):
+            Path(destination).write_bytes(concurrent)
+            raise FileExistsError(str(destination))
+
+        with mock.patch("folio.service._windows_restore_copy_path", return_value=target.with_name("restore-target (restored race)")), \
+             mock.patch("folio.service._create_hard_link", side_effect=concurrent_create):
+            with self.assertRaises(FileExistsError):
+                service._restore_as_copy_windows(target, temp, storage.digest(desired))
+        self.assertEqual(target.read_bytes(), current)
+        self.assertEqual((target.parent / "restore-target (restored race)").read_bytes(), concurrent)
+        self.assertEqual(temp.read_bytes(), desired)
+
+    def test_restore_copy_detects_delete_recreate_after_hard_link_and_keeps_pending_bytes(self):
+        target = self.root / "restore-target"
+        temp = self.root / ".folio-restore-race.pending"
+        target.write_bytes(b"current")
+        temp.write_bytes(b"desired")
+        destination = target.with_name("restore-target (restored race)")
+        real_link = service._create_hard_link
+
+        def recreate_after_link(source, dest):
+            real_link(source, dest)
+            Path(dest).unlink()
+            Path(dest).write_bytes(b"concurrent document")
+
+        with mock.patch("folio.service._windows_restore_copy_path", return_value=destination), \
+             mock.patch("folio.service._create_hard_link", side_effect=recreate_after_link):
+            with self.assertRaisesRegex(OSError, "changed during installation"):
+                service._restore_as_copy_windows(target, temp, storage.digest(b"desired"))
+        self.assertEqual(target.read_bytes(), b"current")
+        self.assertEqual(destination.read_bytes(), b"concurrent document")
+        self.assertEqual(temp.read_bytes(), b"desired")
 
     @skipUnless(os.name == "nt", "Windows handle-based rename is platform-specific")
     def test_windows_in_place_replace_fails_closed_without_touching_files(self):

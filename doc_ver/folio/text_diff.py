@@ -17,10 +17,10 @@ def spans(before, after, characters=False):
     return left, right
 
 
-def html_diff(before, after, revised=False, characters=False):
+def html_diff(before, after, revised=False, characters=False, foreground="#24292f"):
     pieces = spans(before, after, characters)[int(revised)]
     color = "#acf2bd" if revised else "#ffb8b0"
-    return '<span style="white-space:pre-wrap;color:#24292f">' + "".join(
+    return f'<span style="white-space:pre-wrap;color:{foreground}">' + "".join(
         f'<span style="background-color:{color}">{escape(text)}</span>' if changed else escape(text)
         for text, changed in pieces
     ) + '</span>'

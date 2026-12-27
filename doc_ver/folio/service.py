@@ -521,14 +521,18 @@ def cleanup_restore_artifacts(root):
                     Path(pending_name).name != pending_name or
                     not pending_name.startswith(".folio-restore-") or
                     not pending_name.endswith(".pending") or
+                    journal.name != pending_name[:-len(".pending")] + ".journal" or
                     Path(recovery_name).name != recovery_name or
                     not recovery_name.startswith(".folio-recovery-") or
                     not recovery_name.endswith(".pending") or
+                    recovery_name != ".folio-recovery-" + pending_name[len(".folio-restore-"):-len(".pending")] + ".pending" or
+                    not isinstance(expected, str) or len(expected) != 64 or
                     not isinstance(desired, str) or len(desired) != 64):
                 continue
             target = root / relative
             pending = journal.parent / pending_name
-            if (not target.resolve().is_relative_to(root) or target.is_symlink() or
+            if (target.parent.resolve() != journal.parent.resolve() or
+                    not target.resolve().is_relative_to(root) or target.is_symlink() or
                     not pending.resolve().is_relative_to(root) or pending.is_symlink() or
                     not pending.is_file() or not target.is_file()):
                 continue
@@ -541,6 +545,8 @@ def cleanup_restore_artifacts(root):
                 recovery = journal.parent / recovery_name
                 copy_name = record.get("restore_copy")
                 copy_exists = (isinstance(copy_name, str) and Path(copy_name).name == copy_name and
+                               copy_name.startswith(target.stem + " (restored ") and
+                               copy_name.endswith(target.suffix) and
                                (journal.parent / copy_name).exists())
                 if not copy_exists and not recovery.exists() and not recovery.is_symlink():
                     journal.unlink()

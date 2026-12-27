@@ -1,5 +1,6 @@
 import logging
 import os
+import getpass
 import threading
 import time
 from collections import Counter
@@ -35,6 +36,13 @@ def button(label, slot):
     return widget
 
 
+def local_author_name():
+    try:
+        return getpass.getuser().strip() or "Local user"
+    except (OSError, KeyError):
+        return "Local user"
+
+
 class Comparison(QWidget):
     def __init__(self, staging=False):
         super().__init__()
@@ -46,8 +54,8 @@ class Comparison(QWidget):
         self.files = QListWidget()
         self.summary = QLabel("No changes")
         self.summary.setWordWrap(True)
-        self.summary.setMaximumHeight(32)
-        self.summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.summary.setMinimumHeight(24)
+        self.summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.grid = QTableView()
         self.model = DiffTable(self.grid)
         self.grid.setModel(self.model)
@@ -511,10 +519,12 @@ class Window(DesktopActions, QMainWindow):
         bar.addWidget(self.revert_btn)
         parts.addLayout(bar)
         self.historical = Comparison()
+        self.historical.files.currentRowChanged.connect(self.sync_restore_document)
         parts.addWidget(self.historical, 1)
         bar = QHBoxLayout()
         bar.setContentsMargins(8, 6, 8, 6)
         self.versions = QComboBox()
+        bar.addWidget(QLabel("Restore document"))
         bar.addWidget(self.versions, 1)
         bar.addWidget(button("Restore Version…", self.restore))
         parts.addLayout(bar)
@@ -851,7 +861,7 @@ class Window(DesktopActions, QMainWindow):
         selected_lines = {path: set(lines) for path, lines in self.working.partial.items()}
         selected = self.selected_paths() | selected_lines.keys()
         description = self.description.toPlainText()
-        author_name = self.prefs.value("author_name", "")
+        author_name = self.prefs.value("author_name", "") or local_author_name()
         author_email = self.prefs.value("author_email", "")
         def work():
             service.record(repo, msg, expected, selected=selected, description=description,
@@ -878,7 +888,7 @@ class Window(DesktopActions, QMainWindow):
         self.commit_list.blockSignals(True)
         self.commit_list.clear()
         for commit in commits:
-            self.commit_list.addItem(f"{commit.commit_message}\n{commit.author_name or 'Unknown author'} · {commit.created_at.astimezone():%d %b %Y, %H:%M}")
+            self.commit_list.addItem(f"{commit.commit_message}\n{commit.author_name or local_author_name()} · {commit.created_at.astimezone():%d %b %Y, %H:%M}")
         self.commit_list.setCurrentRow(0)
         self.commit_list.blockSignals(False)
         for box in (self.left,self.right):
@@ -1030,6 +1040,15 @@ class Window(DesktopActions, QMainWindow):
                                      for change in entry.documentchange_set.all()]))
             self.versions.addItems(sorted(service.manifest(c)))
             self.historical.display(rows)
+            self.sync_restore_document(self.historical.files.currentRow())
+
+    def sync_restore_document(self, index):
+        if not hasattr(self, "versions") or not 0 <= index < len(self.historical.rows):
+            return
+        path = self.historical.rows[index]["file_path"]
+        match = self.versions.findText(path)
+        if match >= 0:
+            self.versions.setCurrentIndex(match)
 
     def compare(self):
         a,b = self.left.currentData(), self.right.currentData()
@@ -1044,7 +1063,13 @@ class Window(DesktopActions, QMainWindow):
 
     def restore(self):
         path = self.versions.currentText()
-        if not path:
+        commit_id = self.right.currentData()
+        if not path or not commit_id:
+            return
+        c = Commit.objects.get(pk=commit_id)
+        if path not in service.manifest(c):
+            QMessageBox.warning(self, "Restore Version", "That document is not present in the selected version.")
+            self.fill_versions()
             return
         if os.name == "nt":
             warning = ("Windows will leave the current document in place and create a separate restored copy beside it. "
@@ -1057,7 +1082,6 @@ class Window(DesktopActions, QMainWindow):
             warning = "This project has unsaved document changes. " + warning
         if QMessageBox.question(self, "Restore Version", f"Restore {path} from version #{self.right.currentData()}?\n\n{warning}",
                                 defaultButton=QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
-            c = Commit.objects.get(pk=self.right.currentData())
             def finished(restored):
                 self.tabs.setCurrentIndex(0)
                 self.next_scan = 0

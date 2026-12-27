@@ -6,6 +6,85 @@ from pptx import Presentation
 from .excel import package
 from .comparison import pairs
 
+THEME_KEYS = {"dk1": "#20252b", "lt1": "#ffffff", "dk2": "#44546a", "lt2": "#e7e6e6",
+              "hlink": "#0563c1", "folHlink": "#954f72"}
+
+
+def _theme_colors(parts):
+    result = dict(THEME_KEYS)
+    name = next((key for key in parts if key.startswith("ppt/theme/") and key.endswith(".xml")), None)
+    if not name:
+        return result
+    try:
+        root = etree.fromstring(parts[name])
+    except etree.XMLSyntaxError:
+        return result
+    scheme = root.find(".//{*}clrScheme")
+    if scheme is None:
+        return result
+    for entry in scheme:
+        child = next(iter(entry), None)
+        value = (child.get("lastClr") or child.get("val")) if child is not None else None
+        if value and len(value) == 6:
+            result[etree.QName(entry).localname] = "#" + value.upper()
+    result.update({"dark1": result.get("dk1", "#20252b"), "light1": result.get("lt1", "#ffffff"),
+                   "dark2": result.get("dk2", "#44546a"), "light2": result.get("lt2", "#e7e6e6")})
+    return result
+
+
+def _solid_color(node, theme):
+    if node is None:
+        return None
+    for color in node.iter():
+        name = etree.QName(color).localname
+        value = color.get("val") or color.get("lastClr")
+        if name == "srgbClr" and value and len(value) == 6:
+            return "#" + value.upper()
+        if name == "sysClr" and color.get("lastClr"):
+            return "#" + color.get("lastClr").upper()
+        if name == "schemeClr" and value:
+            return theme.get(value)
+    return None
+
+
+def _luminance(value):
+    channels = [int(value[i:i+2], 16) / 255 for i in (1, 3, 5)]
+    linear = [x / 12.92 if x <= .04045 else ((x + .055) / 1.055) ** 2.4 for x in channels]
+    return sum(a*b for a, b in zip(linear, (.2126, .7152, .0722)))
+
+
+def _text_format(shape, theme, background):
+    font_name, font_size, text_color, alignment = "Aptos", 18.0, None, "left"
+    if shape.has_text_frame:
+        for paragraph in shape.text_frame.paragraphs:
+            if paragraph.runs:
+                alignment = {1: "left", 2: "center", 3: "right", 4: "justify"}.get(
+                    int(paragraph.alignment) if paragraph.alignment is not None else 1, "left")
+                for run in paragraph.runs:
+                    if run.font.name:
+                        font_name = run.font.name
+                    if run.font.size:
+                        font_size = run.font.size.pt
+                    try:
+                        rgb = run.font.color.rgb
+                        if rgb:
+                            text_color = "#" + str(rgb).upper()
+                    except (AttributeError, TypeError, ValueError):
+                        try:
+                            theme_index = run.font.color.theme_color.value
+                            theme_name = {1: "dk1", 2: "lt1", 3: "dk2", 4: "lt2", 5: "accent1",
+                                          6: "accent2", 7: "accent3", 8: "accent4", 9: "accent5",
+                                          10: "accent6", 11: "hlink", 12: "folHlink"}.get(theme_index)
+                            text_color = theme.get(theme_name) if theme_name else None
+                        except (AttributeError, TypeError, ValueError):
+                            pass
+                    if text_color:
+                        break
+                break
+    if not text_color:
+        text_color = "#20252b" if _luminance(background) >= .45 else "#ffffff"
+    return font_name, font_size, text_color, alignment
+
 
 def canonical(element):
     return etree.tostring(element, method="c14n").decode() if element is not None else ""
@@ -16,14 +95,17 @@ def parse(data):
         return {"slides": [], "width": 960, "height": 540, "parts": {}}
     parts = package(data)
     deck = Presentation(BytesIO(data))
+    theme = _theme_colors(parts)
     slides = []
     for slide in deck.slides:
+        background = _solid_color(slide._element.find("{*}cSld/{*}bg"), theme) or "#ffffff"
         elements = []
         for shape in slide.shapes:
             text = shape.text if shape.has_text_frame else ""
             if shape.has_table:
                 text = "\n".join(" | ".join(c.text for c in row.cells) for row in shape.table.rows)
             image = shape.image.blob if shape.shape_type == 13 else None
+            font_name, font_size, text_color, alignment = _text_format(shape, theme, background)
             # Text is compared separately from run properties and geometry.
             root = etree.fromstring(etree.tostring(shape._element))
             for node in root.iter():
@@ -36,11 +118,12 @@ def parse(data):
             elements.append(dict(id=shape.shape_id, name=shape.name, text=text,
                 x=shape.left/9525, y=shape.top/9525, width=shape.width/9525,
                 height=shape.height/9525, rotation=shape.rotation, image=image,
+                font_name=font_name, font_size=font_size, text_color=text_color, alignment=alignment,
                 formatting=text_format, properties=canonical(root), kind="Image" if image else "Table" if shape.has_table else "Text" if shape.has_text_frame else "Shape"))
         notes = slide.notes_slide.notes_text_frame.text if slide.has_notes_slide and slide.notes_slide.notes_text_frame else ""
         slides.append(dict(id=slide.slide_id, elements=elements, notes=notes,
             layout=str(slide.slide_layout.part.partname),
-            background=canonical(slide._element.find("{*}cSld/{*}bg")),
+            background=canonical(slide._element.find("{*}cSld/{*}bg")), background_color=background,
             transition=canonical(slide._element.find("{*}transition")),
             animation=canonical(slide._element.find("{*}timing"))))
     return dict(slides=slides, width=deck.slide_width/9525, height=deck.slide_height/9525, parts=parts)

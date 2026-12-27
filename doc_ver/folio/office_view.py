@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from collections import OrderedDict
 from PySide6.QtCore import Qt, QTimer, QRectF, QSizeF
-from PySide6.QtGui import QColor, QPen, QBrush, QPixmap, QImage, QPainter, QTextDocument, QFont
+from PySide6.QtGui import QColor, QPen, QBrush, QPixmap, QImage, QPainter, QTextDocument, QFont, QTextOption
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QCheckBox, QLabel, QSplitter, QGraphicsView, QGraphicsScene, QPushButton
 from .comparison import COLORS, category
 
@@ -118,7 +118,8 @@ class OfficeView(QWidget):
             page_kinds = []
             for side, book in enumerate(self.books):
                 doc = QTextDocument()
-                doc.setDefaultFont(QFont("Calibri", 11))
+                doc.setDefaultFont(QFont("Calibri", 12))
+                doc.setDefaultStyleSheet("body { color: #20252b; background-color: #ffffff; }")
                 doc.setDocumentMargin(book["margin"])
                 doc.setPageSize(QSizeF(book["width"], book["height"]))
                 doc.setHtml(html[side])
@@ -157,7 +158,10 @@ class OfficeView(QWidget):
             label = "Slide" if self.suffix == ".pptx" else "Preview page"
             self.selector.addItem(f"{label} {i+1 if i is not None else '–'} → {j+1 if j is not None else '–'} — {', '.join(sorted(kinds)) if kinds else 'No changes'}")
         self.selector.blockSignals(False)
-        self.render(0)
+        first_changed = next((index for index, unit in enumerate(self.visible_units)
+                              if self.units[unit][2]), 0)
+        self.selector.setCurrentIndex(first_changed)
+        self.render(first_changed)
 
     def navigate(self, step):
         count = self.selector.count()
@@ -181,7 +185,8 @@ class OfficeView(QWidget):
                 continue
             width, height = book["width"], book["height"]
             scene.setSceneRect(0, 0, width, height)
-            scene.addRect(0, 0, width, height, QPen(Qt.PenStyle.NoPen), QBrush(QColor("white")))
+            background = book["slides"][number].get("background_color", "#ffffff") if self.suffix == ".pptx" else "#ffffff"
+            scene.addRect(0, 0, width, height, QPen(Qt.PenStyle.NoPen), QBrush(QColor(background)))
             if self.suffix == ".pptx":
                 slide = book["slides"][number]
                 target = j+1 if j is not None else i+1
@@ -203,10 +208,21 @@ class OfficeView(QWidget):
                         text = scene.addText("")
                         text.setParentItem(rect)
                         text.setTextWidth(w)
+                        font = QFont(element.get("font_name") or "Aptos")
+                        font.setPointSizeF(max(12.0, element.get("font_size", 18.0) * 1.2))
+                        text.setFont(font)
+                        text.setDefaultTextColor(QColor(element.get("text_color", "#20252b")))
+                        text_option = QTextOption()
+                        text_option.setAlignment({"center": Qt.AlignmentFlag.AlignHCenter,
+                                                  "right": Qt.AlignmentFlag.AlignRight,
+                                                  "justify": Qt.AlignmentFlag.AlignJustify}.get(
+                                                      element.get("alignment", "left"), Qt.AlignmentFlag.AlignLeft))
+                        text.document().setDefaultTextOption(text_option)
                         text_change = next((r for r in rows if r[1] == "Text"), None)
                         if text_change:
                             from .text_diff import html_diff
-                            text.setHtml(html_diff(*text_change[3:], bool(side)))
+                            text.setHtml(html_diff(*text_change[3:], bool(side),
+                                                   foreground=element.get("text_color", "#20252b")))
                         else:
                             text.setPlainText(element["text"])
             else:

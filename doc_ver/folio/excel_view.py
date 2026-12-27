@@ -119,7 +119,7 @@ class SheetModel(QAbstractTableModel):
 
     def change_at(self, row, column):
         return (self.changes.get(f"{get_column_letter(column+1)}{row+1}") or
-                self.changes.get(str(row+1)) or self.changes.get(get_column_letter(column+1)) or self.sheet_change)
+                self.changes.get(str(row+1)) or self.changes.get(get_column_letter(column+1)))
 
     def rowCount(self, parent=None):
         return self.sheet["rows"]
