@@ -9,6 +9,7 @@ from openpyxl.styles import Font
 from pptx import Presentation
 from folio.office_diff import compare_file
 from folio.text_diff import spans, html_diff
+from folio.word_preview import markup, parse
 from folio.merging import merge_package, merge_text
 from folio.configuration import data_directory
 from folio.graph_format import node, identity
@@ -40,6 +41,17 @@ class GranularTests(unittest.TestCase):
         rows = compare_file('memo.docx', old, saved(document))
         self.assertEqual([r[1:] for r in rows if r[1] == 'Table cell'],
                          [['Table cell', 'Table 1, row 1, column 1', 'Monday', 'Friday']])
+
+    def test_word_table_preview_handles_single_character_cells(self):
+        document = Document()
+        cell = document.add_table(rows=1, cols=1).cell(0, 0)
+        cell.text = 'A'
+        before = parse(saved(document))
+        cell.text = 'B'
+        after = parse(saved(document))
+        html, _ = markup(before, after)
+        self.assertIn('A', html[0])
+        self.assertIn('B', html[1])
 
     def test_excel_value_and_format_are_separate(self):
         book = Workbook()

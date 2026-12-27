@@ -127,8 +127,7 @@ def parse(data):
 
 
 def _render_runs(runs, before, after, side, kind, base_color):
-    old, new = spans(before, after)[side]
-    flags = [changed for text, changed in old for _ in text]
+    flags = [changed for text, changed in spans(before, after)[side] for _ in text]
     offset, content = 0, []
     for text, css in runs:
         start = 0
@@ -194,15 +193,17 @@ def markup(left, right):
                 for c, paragraphs in enumerate(row):
                     old_cell = old[r][c] if old and r < len(old) and c < len(old[r]) else []
                     new_cell = new[r][c] if new and r < len(new) and c < len(new[r]) else []
-                    old_text = "\n".join("".join(t for t, _ in p) for p in old_cell)
-                    new_text = "\n".join("".join(t for t, _ in p) for p in new_cell)
+                    old_paragraphs = old_cell.split("\n") if isinstance(old_cell, str) else []
+                    new_paragraphs = new_cell.split("\n") if isinstance(new_cell, str) else []
+                    old_text = "\n".join(old_paragraphs)
+                    new_text = "\n".join(new_paragraphs)
                     cell_kind = "Added" if old is None else "Deleted" if new is None else "Modified" if old_text != new_text else kind
                     if cell_kind:
                         changes[side][block_number] = (old, new, cell_kind)
                     bits.append(f'<td style="border:1px solid #9aa4ae;padding:4px;vertical-align:top;background-color:{COLORS.get(cell_kind, "#ffffff")}">')
                     for pindex, runs in enumerate(paragraphs):
-                        atext = "".join(t for t, _ in (old_cell[pindex] if pindex < len(old_cell) else []))
-                        btext = "".join(t for t, _ in (new_cell[pindex] if pindex < len(new_cell) else []))
+                        atext = old_paragraphs[pindex] if pindex < len(old_paragraphs) else ""
+                        btext = new_paragraphs[pindex] if pindex < len(new_paragraphs) else ""
                         bits.append("<p style=\"margin:2px 0\">" + _render_runs(runs, atext, btext, side, cell_kind, AUTO_COLOR) + "</p>")
                         block_number += 1
                     bits.append("</td>")
