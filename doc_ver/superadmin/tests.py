@@ -27,7 +27,7 @@ class SuperAdminAccessTests(TestCase):
         self.client.force_login(self.admin)
         response = self.client.get(reverse("superadmin:overview"))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Registered users")
+        self.assertContains(response, "Registered accounts")
         self.assertEqual(self.client.get(reverse("superadmin:user_detail", args=[self.member.pk])).status_code, 200)
         for section in ("users", "repositories", "organisations", "documents", "storage", "releases", "health", "audit"):
             with self.subTest(section=section):
@@ -53,6 +53,14 @@ class SuperAdminAccessTests(TestCase):
         })
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.wsgi_request.user.is_authenticated)
+
+    def test_regular_workspace_landing_page_renders_productivity_sections(self):
+        self.client.force_login(self.member)
+        response = self.client.get(reverse("dashboard"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Recent repositories")
+        self.assertContains(response, "Recent documents")
+        self.assertContains(response, "Your organisations")
 
     def test_suspend_requires_reason_and_revokes_sessions(self):
         self.client.force_login(self.admin)

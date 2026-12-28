@@ -21,6 +21,21 @@ class CollaborationTests(TestCase):
     def join(self, account=None, role="member"):
         return OrganizationMembership.objects.create(organization=self.org, account=account or self.member, role=role)
 
+    def test_collaboration_page_has_grouped_organization_form_and_keeps_validation_input(self):
+        response = self.client.get("/dashboard/collaboration/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Organisation identity")
+        self.assertContains(response, "Contact details")
+        self.assertContains(response, "Default access")
+        response = self.client.post("/dashboard/collaboration/", {
+            "action": "organization.save", "name": "My organisation", "slug": "owner",
+            "email": "team@example.test", "website": "", "description": "A team space",
+            "visibility": "private", "default_permission": "", "members_can_create": "",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "My organisation")
+        self.assertContains(response, "Choose an organization slug distinct from all usernames.")
+
     def test_creation_and_private_default(self):
         self.assertEqual(permissions.organization_role(self.owner, self.org), "owner")
         self.join()

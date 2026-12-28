@@ -255,11 +255,13 @@ def dashboard(request, org_id=None, repo_id=None, section=None):
             if request.POST.get("action") in ("organization.delete", "organization.leave"):
                 return redirect("collaboration")
         except (ValidationError, IntegrityError, ValueError, KeyError) as error:
+            if request.POST.get("action") == "organization.save" and not org_id:
+                form = OrganizationForm(request.POST)
+                form.add_error(None, str(error))
+                return render(request, "dashboard/collaboration.html", collaboration_context(request.user, form))
             messages.error(request, str(error))
         return redirect(request.path)
-    context = dict(title="Organizations and invitations", active_section=section, org_roles=OrganizationMembership.Role.choices,
-        repo_roles=[(r, r.title()) for r in permissions.ROLES if r], organization_form=OrganizationForm(),
-        team_form=TeamForm(), protection_form=ProtectionForm())
+    context = collaboration_context(request.user, section=section)
     if org_id:
         context.update(org_data(request.user, org_id))
         context.update(title=context["organization"].name, organization_form=OrganizationForm(instance=context["organization"]))
@@ -273,10 +275,21 @@ def dashboard(request, org_id=None, repo_id=None, section=None):
             grants=TeamRepositoryPermission.objects.filter(repository=repo).select_related("team"),
             rules=[dict(rule=r, form=ProtectionForm(instance=r)) for r in BranchProtectionRule.objects.filter(repository=repo)])
         return render(request, "dashboard/collaborators.html", context)
-    context.update(memberships=OrganizationMembership.objects.filter(account=request.user).select_related("organization"),
-        invitations=pending(request.user), teams=TeamMembership.objects.filter(account=request.user).select_related("team__organization"),
-        notifications=Notification.objects.filter(account=request.user).order_by("-created")[:100])
     return render(request, "dashboard/collaboration.html", context)
+
+
+def collaboration_context(actor, organization_form=None, section=None):
+    return dict(
+        title="Collaboration", active_section=section,
+        org_roles=OrganizationMembership.Role.choices,
+        repo_roles=[(role, role.title()) for role in permissions.ROLES if role],
+        organization_form=organization_form or OrganizationForm(),
+        team_form=TeamForm(), protection_form=ProtectionForm(),
+        memberships=OrganizationMembership.objects.filter(account=actor).select_related("organization"),
+        invitations=pending(actor),
+        teams=TeamMembership.objects.filter(account=actor).select_related("team__organization"),
+        notifications=Notification.objects.filter(account=actor).order_by("-created")[:100],
+    )
 
 
 def namespace_repository(request, namespace, name):

@@ -162,8 +162,34 @@ def section(request, name):
         if q:
             items = items.filter(action__icontains=q) | items.filter(resource__icontains=q) | items.filter(reason__icontains=q)
     page = _page(request, items)
+    section_metrics = []
+    if name == "users":
+        section_metrics = [("Accounts", Account.objects.count()),
+                           ("Active", Account.objects.filter(is_active=True, status=Account.State.ACTIVE).count()),
+                           ("Super Admins", Account.objects.filter(is_superuser=True, is_active=True).count())]
+    elif name == "repositories":
+        section_metrics = [("Repositories", ManagedRepository.objects.count()),
+                           ("Public", ManagedRepository.objects.filter(public=True).count()),
+                           ("Archived", ManagedRepository.objects.filter(status="ARCHIVED").count())]
+    elif name == "organisations":
+        section_metrics = [("Organisations", Organization.objects.count()),
+                           ("Memberships", OrganizationMembership.objects.count()),
+                           ("Repositories", ManagedRepository.objects.filter(organization__isnull=False).count())]
+    elif name == "documents":
+        section_metrics = [("Documents", TrackedFile.objects.count()), ("Versions", Version.objects.count())]
+    elif name == "storage":
+        section_metrics = [("Recorded objects", GraphObject.objects.count()),
+                           ("Recorded usage", GraphObject.objects.aggregate(total=Sum("size"))["total"] or 0),
+                           ("Pending deletions", PendingObjectDeletion.objects.count())]
+    elif name == "releases":
+        section_metrics = [("Releases", ApplicationRelease.objects.count()),
+                           ("Published", ApplicationRelease.objects.filter(status="published").count()),
+                           ("Failed builds", BuildJob.objects.filter(status="failed").count())]
+    elif name == "audit":
+        section_metrics = [("Audit events", AdminAuditEvent.objects.count())]
     return render(request, "superadmin/section.html", {
         "title": title, "section": name, "page_obj": page, "query": q,
+        "section_metrics": section_metrics,
         "collaborators": Collaborator.objects.count(),
         "memberships": OrganizationMembership.objects.count(),
         "pending_uploads": PendingUpload.objects.filter(expires__gt=timezone.now()).count(),

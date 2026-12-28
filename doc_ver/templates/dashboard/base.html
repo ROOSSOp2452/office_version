@@ -19,7 +19,7 @@
 <a class="folio-brand" href="{% url 'home' %}">Doc-Ver</a>
 </div>
 <nav class="folio-topbar-actions" aria-label="Account and utilities">
-{% if user.is_authenticated %}<form class="folio-global-search" action="{% url 'repositories' %}" method="get" role="search"><label class="visually-hidden" for="workspace-search">Search repositories</label><input id="workspace-search" type="search" name="q" value="{{ request.GET.q }}" placeholder="Search repositories…"><button type="submit" aria-label="Search"><i data-lucide="search" aria-hidden="true"></i></button></form>{% endif %}
+{% if user.is_authenticated and not user.is_superuser %}<form class="folio-global-search" action="{% url 'repositories' %}" method="get" role="search"><label class="visually-hidden" for="workspace-search">Search repositories</label><input id="workspace-search" type="search" name="q" value="{{ request.GET.q }}" placeholder="Search repositories…"><button type="submit" aria-label="Search"><i data-lucide="search" aria-hidden="true"></i></button></form>{% endif %}
 <div class="dropdown">
 <button type="button" class="folio-topbar-control folio-desktop-link" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Download desktop app" title="Download desktop app"><i data-lucide="download" aria-hidden="true"></i><span>Download desktop app</span></button>
 <div class="dropdown-menu dropdown-menu-end">
@@ -35,10 +35,10 @@
 </button>
 <div class="dropdown-menu dropdown-menu-end folio-account-menu">
 <div class="dropdown-header">{{ user.username }}</div>
-<h2 class="dropdown-header fs-sm">Switch account</h2>
+{% if not user.is_superuser %}<h2 class="dropdown-header fs-sm">Switch account</h2>{% endif %}
 {% if user.is_superuser %}<a class="dropdown-item" href="{% url 'superadmin:overview' %}">Super Admin console</a>{% else %}<a class="dropdown-item" href="{% url 'dashboard' %}">Personal account</a>{% endif %}
-{% for membership in nav_organizations %}<a class="dropdown-item" href="{% url 'organization' membership.organization_id %}">{{ membership.organization.name }} <small>({{ membership.role }})</small></a>{% endfor %}
-<a class="dropdown-item" href="{% url 'collaboration' %}#invitations">Invitations ({{ pending_invitation_count }}) &middot; Notifications ({{ unread_notification_count }})</a>
+{% if not user.is_superuser %}{% for membership in nav_organizations %}<a class="dropdown-item" href="{% url 'organization' membership.organization_id %}">{{ membership.organization.name }} <small>({{ membership.role }})</small></a>{% endfor %}{% endif %}
+{% if not user.is_superuser %}<a class="dropdown-item" href="{% url 'collaboration' %}#invitations">Invitations ({{ pending_invitation_count }}) &middot; Notifications ({{ unread_notification_count }})</a>{% endif %}
 <div class="dropdown-divider"></div>
 <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button type="submit" class="dropdown-item">Sign out</button></form>
 </div>
@@ -54,24 +54,26 @@
 
 <aside class="sidenav-menu" aria-label="Platform navigation"><div class="scrollbar" data-simplebar><div class="folio-nav-label">{% if user.is_superuser %}Super Admin{% else %}Workspace{% endif %}</div><ul class="side-nav">
 {% if user.is_authenticated and user.status == "ACTIVE" and user.is_superuser %}
-<li class="side-nav-item"><a class="side-nav-link" href="{% url 'superadmin:overview' %}"><span class="menu-icon"><i data-lucide="layout-dashboard"></i></span><span class="menu-text">Overview</span></a></li>
-<li class="side-nav-item"><a class="side-nav-link" href="{% url 'superadmin:section' 'users' %}"><span class="menu-icon"><i data-lucide="users"></i></span><span class="menu-text">Users</span></a></li>
-<li class="side-nav-item"><a class="side-nav-link" href="{% url 'superadmin:section' 'repositories' %}"><span class="menu-icon"><i data-lucide="folder"></i></span><span class="menu-text">Repositories</span></a></li>
-<li class="side-nav-item"><a class="side-nav-link" href="{% url 'superadmin:section' 'organisations' %}"><span class="menu-icon"><i data-lucide="building-2"></i></span><span class="menu-text">Organisations</span></a></li>
-<li class="side-nav-item"><a class="side-nav-link" href="{% url 'superadmin:section' 'documents' %}"><span class="menu-icon"><i data-lucide="files"></i></span><span class="menu-text">Documents &amp; Versions</span></a></li>
-<li class="side-nav-item"><a class="side-nav-link" href="{% url 'superadmin:section' 'storage' %}"><span class="menu-icon"><i data-lucide="database"></i></span><span class="menu-text">Storage</span></a></li>
-<li class="side-nav-item"><a class="side-nav-link" href="{% url 'superadmin:section' 'releases' %}"><span class="menu-icon"><i data-lucide="package-check"></i></span><span class="menu-text">Builds &amp; Releases</span></a></li>
-<li class="side-nav-item"><a class="side-nav-link" href="{% url 'superadmin:section' 'health' %}"><span class="menu-icon"><i data-lucide="activity"></i></span><span class="menu-text">System Health</span></a></li>
-<li class="side-nav-item"><a class="side-nav-link" href="{% url 'superadmin:section' 'audit' %}"><span class="menu-icon"><i data-lucide="clipboard-list"></i></span><span class="menu-text">Audit Logs</span></a></li>
+<li class="side-nav-item"><a class="side-nav-link {% if section == 'overview' %}active{% endif %}" href="{% url 'superadmin:overview' %}"><span class="menu-icon"><i data-lucide="layout-dashboard"></i></span><span class="menu-text">Overview</span></a></li>
+<li class="side-nav-item"><a class="side-nav-link {% if section == 'users' %}active{% endif %}" href="{% url 'superadmin:section' 'users' %}"><span class="menu-icon"><i data-lucide="users"></i></span><span class="menu-text">Users</span></a></li>
+<li class="side-nav-item"><a class="side-nav-link {% if section == 'repositories' %}active{% endif %}" href="{% url 'superadmin:section' 'repositories' %}"><span class="menu-icon"><i data-lucide="folder"></i></span><span class="menu-text">Repositories</span></a></li>
+<li class="side-nav-item"><a class="side-nav-link {% if section == 'organisations' %}active{% endif %}" href="{% url 'superadmin:section' 'organisations' %}"><span class="menu-icon"><i data-lucide="building-2"></i></span><span class="menu-text">Organisations</span></a></li>
+<li class="side-nav-item"><a class="side-nav-link {% if section == 'documents' %}active{% endif %}" href="{% url 'superadmin:section' 'documents' %}"><span class="menu-icon"><i data-lucide="files"></i></span><span class="menu-text">Documents &amp; Versions</span></a></li>
+<li class="side-nav-item"><a class="side-nav-link {% if section == 'storage' %}active{% endif %}" href="{% url 'superadmin:section' 'storage' %}"><span class="menu-icon"><i data-lucide="database"></i></span><span class="menu-text">Storage</span></a></li>
+<li class="side-nav-item"><a class="side-nav-link {% if section == 'releases' %}active{% endif %}" href="{% url 'superadmin:section' 'releases' %}"><span class="menu-icon"><i data-lucide="package-check"></i></span><span class="menu-text">Builds &amp; Releases</span></a></li>
+<li class="side-nav-item"><a class="side-nav-link {% if section == 'health' %}active{% endif %}" href="{% url 'superadmin:section' 'health' %}"><span class="menu-icon"><i data-lucide="activity"></i></span><span class="menu-text">System Health</span></a></li>
+<li class="side-nav-item"><a class="side-nav-link {% if section == 'audit' %}active{% endif %}" href="{% url 'superadmin:section' 'audit' %}"><span class="menu-icon"><i data-lucide="clipboard-list"></i></span><span class="menu-text">Audit Logs</span></a></li>
 {% elif user.is_authenticated and user.status == "ACTIVE" %}
 <li class="side-nav-item"><a class="side-nav-link" href="{% url 'dashboard' %}"><span class="menu-icon"><i data-lucide="layout-dashboard"></i></span><span class="menu-text">Dashboard</span></a></li>
 <li class="side-nav-item"><a class="side-nav-link" href="{% url 'repositories' %}"><span class="menu-icon"><i data-lucide="folder"></i></span><span class="menu-text">Repositories</span></a></li>
 <li class="side-nav-item"><a class="side-nav-link" href="{% url 'collaboration' %}"><span class="menu-icon"><i data-lucide="building-2"></i></span><span class="menu-text">Organisations</span></a></li>
 <li class="side-nav-item"><a class="side-nav-link" href="{% url 'collaboration' %}#invitations"><span class="menu-icon"><i data-lucide="bell"></i></span><span class="menu-text">Notifications</span>{% if unread_notification_count %}<span class="folio-nav-count">{{ unread_notification_count }}</span>{% endif %}</a></li>
 <li class="side-nav-item"><a class="side-nav-link" href="{% url 'profile' %}"><span class="menu-icon"><i data-lucide="user"></i></span><span class="menu-text">Profile</span></a></li>
+<li class="side-nav-item"><a class="side-nav-link" href="{% url 'activity' %}"><span class="menu-icon"><i data-lucide="activity"></i></span><span class="menu-text">Activity</span></a></li>
+<li class="side-nav-item"><a class="side-nav-link" href="{% url 'settings' %}"><span class="menu-icon"><i data-lucide="settings"></i></span><span class="menu-text">Account settings</span></a></li>
 {% else %}<li class="side-nav-item"><a class="side-nav-link" href="{% url 'login' %}">Account access</a></li>{% endif %}</ul></div></aside>
 
-<div class="content-page"><main class="container-fluid folio-main"><nav class="folio-breadcrumb" aria-label="Breadcrumb"><a href="{% url 'dashboard' %}">Workspace</a><span aria-hidden="true">/</span><span aria-current="page">{{ title }}</span></nav><div class="folio-page-heading"><div><p class="folio-eyebrow">Doc-Ver</p><h1>{{ title }}</h1></div>{% if title == 'Dashboard' or title == 'Repositories' %}<a class="folio-button primary" href="{% url 'repo_new' %}"><i data-lucide="plus" aria-hidden="true"></i>Create repository</a>{% endif %}</div>
+<div class="content-page"><main class="container-fluid folio-main"><nav class="folio-breadcrumb" aria-label="Breadcrumb"><a href="{% if user.is_superuser %}{% url 'superadmin:overview' %}{% else %}{% url 'dashboard' %}{% endif %}">{% if user.is_superuser %}Super Admin{% else %}Workspace{% endif %}</a><span aria-hidden="true">/</span><span aria-current="page">{{ title }}</span></nav><div class="folio-page-heading"><div><p class="folio-eyebrow">Doc-Ver</p><h1>{{ title }}</h1></div>{% if title == 'Dashboard' or title == 'Repositories' %}<a class="folio-button primary" href="{% url 'repo_new' %}"><i data-lucide="plus" aria-hidden="true"></i>Create repository</a>{% endif %}</div>
 
 {% for message in messages %}<p class="alert {% if message.tags == 'success' %}alert-success{% elif message.tags == 'error' %}alert-danger{% elif message.tags == 'warning' %}alert-warning{% else %}alert-info{% endif %}" role="{% if message.tags == 'error' %}alert{% else %}status{% endif %}">{{ message }}</p>{% endfor %}
 

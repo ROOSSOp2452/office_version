@@ -14,7 +14,7 @@ from django.views.decorators.cache import never_cache
 
 from . import accounts, forms, repositories
 from .activity import summary
-from .models import Account, DeletionRequest
+from .models import Account, DeletionRequest, Version
 
 
 class ChangePassword(PasswordChangeView):
@@ -93,8 +93,16 @@ def overview(request, section="Dashboard"):
     storage = repositories.usage(sum(repo.used for repo in repo_storage), settings.ACCOUNT_BYTES)
     counts = {"documents": sum(repo.documents for repo in repo_storage),
               "versions": sum(repo.versions for repo in repo_storage)}
-    visits = repositories.visible(request.user).filter(repositoryvisit__account=request.user).order_by("-repositoryvisit__accessed")[:6]
+    visible_repositories = repositories.visible(request.user).select_related("owner", "organization")
+    visits = visible_repositories.filter(repositoryvisit__account=request.user).order_by("-repositoryvisit__accessed")[:6]
+    shared = visible_repositories.exclude(owner=request.user).order_by("-updated")[:6]
+    recent_documents = (Version.objects.filter(file__repository__in=visible_repositories)
+                        .select_related("file", "file__repository", "author").defer("data")
+                        .order_by("-created_at")[:8])
     return render(request, "dashboard/dashboard.html", {**counts, "visits": visits, "updated": request.user.repositories.order_by("-updated")[:6],
+                  "shared_repositories": shared,
+                  "recent_documents": recent_documents,
+                  "organizations": request.user.organization_memberships.select_related("organization").order_by("organization__name")[:6],
                   "repo_storage": repo_storage,
                   "commits": sum(repo.commits for repo in repo_storage), "title": section, "activity": summary(request.user),
                   "count": count, "remaining": max(0, settings.REPOSITORY_LIMIT-count), "storage": storage})
