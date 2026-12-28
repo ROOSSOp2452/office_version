@@ -24,7 +24,7 @@
 
         </form>
 
-        {% if not registering %}<p><a href="{% url 'home' %}#download">Download Desktop Application</a></p><p class="help">Doc-Ver for Windows and Linux (64-bit). <a href="{% url 'landing' %}">Features and installation instructions</a></p>{% endif %}
+        {% if not registering %}<div class="register-prompt"><span>New to Doc-Ver?</span><a class="register" href="{% url 'register' %}?next={{ request.GET.next|urlencode }}">Register</a></div><p><a href="{% url 'home' %}#download">Download Desktop Application</a></p><p class="help">Doc-Ver for Windows and Linux (64-bit). <a href="{% url 'landing' %}">Features and installation instructions</a></p>{% endif %}
 
 {% endblock %}
 

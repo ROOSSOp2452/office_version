@@ -1,106 +1,41 @@
 {% load static %}<!doctype html>
-
 <html lang="en">
-
 <head>
-
     <meta charset="utf-8">
-
     <meta name="viewport" content="width=device-width, initial-scale=1">
-
+    <meta name="color-scheme" content="light">
     <title>{{ title }} · Doc-Ver</title>
-
     <style>
-
-        :root { color-scheme: light; font: 16px/1.5 Inter, "Segoe UI", sans-serif; color: #24292f; background: #f6f8fa; }
-
-        * { box-sizing: border-box; }
-
-        body { margin: 0; min-height: 100svh; }
-
-        a { color: #0969da; text-underline-offset: .2em; }
-
-        header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 1.1rem clamp(1rem,5vw,5rem); border-bottom: 1px solid #d0d7de; }
-
-        .brand { display: inline-flex; align-items: center; gap: .65rem; color: #24292f; text-decoration: none; font-size: 1.15rem; font-weight: 700; letter-spacing: -.04em; }
-
-        .mark { position: relative; width: 31px; height: 33px; background: #0969da; border-radius: 8px; }
-
-        .mark::before,.mark::after { content: ""; position: absolute; width: 11px; height: 15px; border: 1.5px solid #d8efd0; border-radius: 2px; background: #0969da; }
-
-        .mark::before { left: 7px; top: 7px; }.mark::after { left: 11px; top: 11px; }
-
-        nav { display: flex; align-items: center; gap: clamp(.6rem,2vw,1.4rem); font-size: .9rem; }
-
-        nav a { text-decoration: none; } nav a:hover { text-decoration: underline; }
-
-        .register { padding: .4rem .85rem; border: 1px solid #abc6ad; border-radius: 7px; }
-
-        main { display: grid; place-items: center; padding: clamp(2.5rem,9vh,7rem) 1rem; }
-
-        section { width: min(100%, 440px); padding: clamp(1.6rem,4vw,2.6rem); border: 1px solid #d0d7de; border-radius: 18px; background: #ffffff; box-shadow: 0 12px 36px #29462c0c; }
-
-        h1 { font-size: 2.15rem; font-weight: 650; line-height: 1.15; letter-spacing: -.055em; margin: 0 0 1.8rem; }
-
-        .field { margin-bottom: 1.1rem; } .field label { display: block; font-size: .9rem; font-weight: 600; margin-bottom: .4rem; }
-
-        .field input { width: 100%; padding: .75rem; border: 1px solid #adbfaf; border-radius: 7px; background: white; font: inherit; color: inherit; }
-
-        :focus-visible { outline: 3px solid #4d8861; outline-offset: 2px; }
-
-        .options { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .6rem; font-size: .875rem; margin: .4rem 0 1.4rem; }
-
-        .remember { display: inline-flex; align-items: center; gap: .45rem; }
-
-        input[type="checkbox"] { width: 1rem; height: 1rem; margin: 0; accent-color: #0969da; }
-
-        button { width: 100%; background: #0969da; color: white; border: 0; border-radius: 7px; padding: .8rem; font: inherit; font-weight: 600; cursor: pointer; }
-
-        button:hover { background: #194730; } .errorlist { color: #913321; padding-left: 1.2rem; }
-
-        .join { width: min(100%, 600px); }
-
-        .join .fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 0 1.1rem; }
-
-        .join .field:first-child, .join .field-password1, .join .field-password2 { grid-column: 1 / -1; }
-
-        .help { margin: .35rem 0 0; color: #466451; font-size: .83rem; }
-
-        @media (max-width: 560px) { .join .fields { grid-template-columns: minmax(0,1fr); } main { padding-top: 1.5rem; } }
-
-        @media (max-width: 380px) { header { flex-wrap: wrap; } }
-
+        :root{--ink:#172b27;--green:#17664e;--dim:#52645f;--line:#dbe4df;--wash:#f2f6f2;--paper:#fbfcfa;font:16px/1.6 Inter,"Segoe UI",Arial,sans-serif;color:var(--ink);background:var(--paper)}
+        *{box-sizing:border-box}body{margin:0;min-height:100svh;display:flex;flex-direction:column}a{color:var(--green);text-underline-offset:.2em}a:hover{text-decoration-thickness:2px}button,input{font:inherit}a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #b56b35;outline-offset:3px}
+        header{display:flex;justify-content:space-between;align-items:center;gap:1rem;min-height:72px;padding:12px max(24px,calc((100vw - 1160px)/2));border-bottom:1px solid var(--line);background:white}.brand{display:inline-flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none;font-size:1.2rem;font-weight:750;letter-spacing:-.04em}.mark{position:relative;width:32px;height:32px;background:var(--ink);border-radius:8px;flex:none}.mark:before,.mark:after{content:"";position:absolute;width:12px;height:15px;border:1.5px solid #d7ecce;border-radius:2px;transform:skewY(-12deg)}.mark:before{left:7px;top:9px}.mark:after{left:12px;top:6px;background:var(--ink)}
+        nav{display:flex;align-items:center;gap:clamp(12px,2vw,24px);font-size:.9rem}nav a{text-decoration:none;color:var(--ink)}nav a:hover{text-decoration:underline}.register{display:inline-flex;align-items:center;justify-content:center;padding:.48rem .9rem;border:1px solid #cbd8d0;border-radius:7px;color:var(--ink);text-decoration:none;font-weight:600}.register:hover{background:var(--wash);text-decoration:none}
+        main{flex:1;display:grid;place-items:center;padding:clamp(36px,7vh,72px) 20px}.account{width:min(100%,440px);padding:clamp(24px,4vw,36px);border:1px solid var(--line);border-radius:10px;background:white;box-shadow:0 12px 36px #172b2709}.account.join{width:min(100%,620px)}h1{font:500 clamp(1.85rem,4vw,2.2rem)/1.15 Georgia,"Times New Roman",serif;letter-spacing:-.04em;margin:0 0 24px}.account>p{color:var(--dim)}.account form{margin:0}.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}.account:not(.join) .fields{grid-template-columns:minmax(0,1fr)}.field{min-width:0;margin-bottom:16px}.join .field:first-child,.join .field-password1,.join .field-password2{grid-column:1/-1}.field label{display:block;font-size:.9rem;font-weight:650;margin-bottom:6px}.field input{width:100%;min-height:44px;padding:.65rem .75rem;border:1px solid #bdcbc3;border-radius:6px;background:white;color:var(--ink)}.field input:focus{border-color:var(--green)}.password-wrap{position:relative}.password-wrap input{padding-right:76px}.password-toggle{position:absolute;right:5px;top:5px;width:auto;min-height:34px;padding:4px 8px;background:transparent;color:var(--green);border:0;font-size:.82rem}.password-toggle:hover{background:var(--wash)}.errorlist{color:#952e20;padding-left:1.2rem;margin:.35rem 0 0;font-size:.87rem}.help{margin:.35rem 0 0;color:var(--dim);font-size:.82rem}.options{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;font-size:.88rem;margin:4px 0 20px}.remember{display:inline-flex;align-items:center;gap:8px}.remember input{width:16px;height:16px;margin:0;accent-color:var(--green)}button{width:100%;background:var(--green);color:white;border:1px solid var(--green);border-radius:7px;padding:.72rem 1rem;font-weight:650;cursor:pointer;transition:background .15s}button:hover{background:#104f3d}button:disabled{opacity:.7;cursor:wait}.account>form+p{margin-top:20px;padding-top:16px;border-top:1px solid var(--line);font-size:.9rem}.account>form+p.help{border:0;padding:0;margin-top:6px;font-size:.83rem}.status{padding:10px 12px;background:var(--wash);border-left:3px solid var(--green);border-radius:4px;margin:0 0 16px;color:var(--ink)}.account>.errorlist{margin:0 0 16px}
+        .register-prompt{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;padding-top:16px;border-top:1px solid var(--line);font-size:.9rem;color:var(--dim)}
+        @media(max-width:560px){header{padding-inline:16px;min-height:64px}nav{gap:12px;font-size:.84rem}main{padding:30px 16px}.fields{grid-template-columns:minmax(0,1fr)}.join .field:first-child,.join .field-password1,.join .field-password2{grid-column:auto}}
+        @media(max-width:370px){header{align-items:flex-start;flex-direction:column;padding-block:12px}nav{width:100%;justify-content:flex-end}}
+        @media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important}}
     </style>
-
 </head>
-
 <body>
-
     <header>
-
-        <a class="brand" href="{% url 'landing' %}"><span class="mark" aria-hidden="true"></span>Doc-Ver</a>
-
-        <nav aria-label="Main navigation"><a href="{% url 'repositories' %}">Repositories</a>
-
-            {% if registering or request.resolver_match.url_name != "login" %}<a class="register" href="{% url 'login' %}?next={{ request.GET.next|urlencode }}">Sign in</a>{% else %}<a class="register" href="{% url 'register' %}?next={{ request.GET.next|urlencode }}">Register</a>{% endif %}
-
+        <a class="brand" href="{% url 'home' %}"><span class="mark" aria-hidden="true"></span>Doc-Ver</a>
+        <nav aria-label="Main navigation"><a href="{% url 'home' %}">Home</a>
+            {% if registering %}<a class="register" href="{% url 'login' %}?next={{ request.GET.next|urlencode }}">Sign in</a>{% endif %}
         </nav>
-
     </header>
-
-    <main><section aria-labelledby="title"{% if registering %} class="join"{% endif %}>
-
+    <main><section class="{% if registering %}account join{% else %}account{% endif %}" aria-labelledby="title">
         <h1 id="title">{{ title }}</h1>
-
-        {% for message in messages %}<p role="status">{{ message }}</p>{% endfor %}
-
+        {% for message in messages %}<p class="status" role="status">{{ message }}</p>{% endfor %}
         {% block card %}{% endblock %}
-
     </section></main>
-
     {% block scripts %}{% endblock %}
-
+    <script>
+        document.querySelectorAll('.field input[type="password"]').forEach(function(input){
+            const wrap=document.createElement('div');wrap.className='password-wrap';input.parentNode.insertBefore(wrap,input);wrap.appendChild(input);
+            const toggle=document.createElement('button');toggle.type='button';toggle.className='password-toggle';toggle.textContent='Show';toggle.setAttribute('aria-label','Show password');
+            toggle.addEventListener('click',function(){const reveal=input.type==='password';input.type=reveal?'text':'password';toggle.textContent=reveal?'Hide':'Show';toggle.setAttribute('aria-label',(reveal?'Hide':'Show')+' password');});wrap.appendChild(toggle);
+        });
+    </script>
 </body>
-
 </html>
-

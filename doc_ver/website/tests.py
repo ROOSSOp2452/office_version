@@ -6,7 +6,7 @@ from xml.etree import ElementTree
 
 from django.contrib import admin
 from django.contrib.auth import get_user_model
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from .models import ContactInquiry
@@ -69,8 +69,13 @@ class WebsiteTests(TestCase):
         self.assertEqual(len(titles), 3)
 
     def test_indexing_and_legacy_route(self):
+        for method in ("get", "head"):
+            with self.subTest(sitemap_method=method.upper()):
+                response = getattr(self.client, method)(reverse("sitemap"))
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response["Content-Type"], "application/xml")
+                self.assertIsNone(response.get("X-Robots-Tag"))
         response = self.client.get(reverse("sitemap"))
-        self.assertEqual(response.get("X-Robots-Tag"), "noindex, noodp, noarchive")
         locations = ElementTree.fromstring(response.content).findall(".//{*}loc")
         public_names = ("home", "about", "contact", "desktop_download_select", "release_history",
                         "document_version_control", "document_comparison", "git_for_documents")
@@ -81,10 +86,19 @@ class WebsiteTests(TestCase):
         self.assertContains(robots, "Disallow: /dashboard/")
         self.assertContains(robots, "Sitemap: https://doc-ver.roosso.website/sitemap.xml")
         self.assertRedirects(self.client.get("/welcome/"), "/", status_code=301)
-        for path in ("/dashboard/", "/repositories/", "/login/"):
-            self.assertIn("noindex", self.client.get(path)["X-Robots-Tag"])
+        private_paths = ("/dashboard/", "/repositories/", "/login/", "/settings/", "/admin/", "/api/",
+                         "/private-owner/private-repository/")
+        for path in private_paths:
+            with self.subTest(private_path=path):
+                self.assertIn("noindex", self.client.get(path)["X-Robots-Tag"])
         self.assertIn("noindex", self.client.get("/does-not-exist/")["X-Robots-Tag"])
         self.assertRedirects(self.client.get("/dashboard/"), "/login/?next=/dashboard/")
+
+    @override_settings(SECURE_SSL_REDIRECT=True)
+    def test_http_requests_redirect_permanently_to_https(self):
+        response = self.client.get(reverse("sitemap"))
+        self.assertEqual(response.status_code, 301)
+        self.assertEqual(response["Location"], "https://testserver/sitemap.xml")
 
     def test_landing_and_release_pages_have_distinct_metadata(self):
         pages = ("document_version_control", "document_comparison", "git_for_documents")

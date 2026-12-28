@@ -2,7 +2,7 @@
 
 ## Modified areas
 
-Website settings, public view and sitemap logic, robots and indexing middleware, public templates, and `website/tests.py`. No database migrations, third-party dependencies, infrastructure files, release worker code or desktop build configuration are changed.
+The search indexing middleware and `website/tests.py`. Django's built-in sitemap view, sitemap routes, robots policy, settings, and infrastructure configuration are unchanged. No database migrations or third-party dependencies are required.
 
 ## Prerequisites
 
@@ -23,23 +23,25 @@ set -a
 set +a
 /opt/docver/worker-venv/bin/python manage.py test website
 /opt/docver/worker-venv/bin/python manage.py check
-/opt/docver/worker-venv/bin/python manage.py collectstatic --noinput
+sudo systemctl restart docver-gunicorn
 ```
 
-There are no database migrations. Static collection is safe and required by the existing deployment because robots now allows public static assets. Restart only the existing Gunicorn service through the approved host procedure after review; do not restart or reconfigure the build worker for these website-only changes.
+There are no database migrations or static asset changes. Restart only the existing Gunicorn service; do not restart or reconfigure the build worker.
 
 ## Post-deploy verification
 
 ```sh
 curl --fail --silent --show-error https://doc-ver.roosso.website/robots.txt
 curl --fail --silent --show-error https://doc-ver.roosso.website/sitemap.xml
+curl --silent --show-error --head https://doc-ver.roosso.website/sitemap.xml
+curl --silent --show-error --output /dev/null --write-out 'HTTP %{http_code}; redirect %{redirect_url}\n' http://doc-ver.roosso.website/sitemap.xml
 curl --fail --silent --show-error https://doc-ver.roosso.website/ | head
 curl --fail --silent --show-error https://doc-ver.roosso.website/document-version-control/ | head
 curl --fail --silent --show-error https://doc-ver.roosso.website/document-comparison/ | head
 curl --fail --silent --show-error https://doc-ver.roosso.website/git-for-documents/ | head
 ```
 
-Confirm sitemap XML contains only HTTPS canonical pages, public static resources load, private routes still redirect or return authorization failures, `/releases/` and `/download/` have distinct canonicals, and artifact downloads still require a published release. Check response headers: public HTML must not carry noindex; dashboard, APIs, admin and errors should. Confirm no `X-Robots-Tag: noindex` on the sitemap.
+Confirm both sitemap requests return HTTP 200 and `Content-Type: application/xml`; neither sitemap response should include `X-Robots-Tag`. The plain HTTP request should return HTTP 301 with an HTTPS `Location`. Confirm `robots.txt` names `https://doc-ver.roosso.website/sitemap.xml`, sitemap XML contains only HTTPS public canonical pages, and private repository URLs, dashboard, authentication, admin, API and error responses retain `X-Robots-Tag: noindex`. Public HTML should remain indexable. Also verify `/releases/` and `/download/` have distinct canonicals and artifact downloads still require a published release.
 
 ## Search Console actions
 

@@ -1,11 +1,17 @@
 {% extends "website/base.html" %}
 {% block style %}
-.contact{display:grid;grid-template-columns:1fr 1.65fr;gap:24px;align-items:start}.contact h1{margin-bottom:12px}.panel{padding:clamp(16px,1.5vw,20px);background:#fff;border:1px solid var(--line);border-radius:14px}.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}.field{min-width:0}.field:last-child{grid-column:1/-1}.field label{display:block;font-weight:600;margin-bottom:4px}.field input,.field select,.field textarea{padding:8px 10px;width:100%;border:1px solid #a5b6ac;border-radius:6px;color:var(--ink);background:#fff}.field textarea{resize:vertical}.panel button{margin-top:14px;cursor:pointer}.errorlist{margin:5px 0;color:#952e20;padding-left:20px}.notice{padding:12px;background:var(--wash);margin-bottom:18px;border-left:3px solid var(--green)}@media(max-width:800px){.contact{grid-template-columns:1fr;gap:16px}}@media(max-width:520px){.fields{grid-template-columns:1fr}}
+.contact{display:grid;grid-template-columns:minmax(230px,.8fr) minmax(0,1.2fr);gap:clamp(28px,6vw,80px);align-items:start}.contact h1{margin-bottom:14px}.contact aside{margin-top:28px;padding-top:20px;border-top:1px solid var(--line)}.contact aside h2{font:650 1rem/1.4 Inter,"Segoe UI",sans-serif;letter-spacing:0;margin-bottom:6px}.panel{padding:clamp(22px,3vw,32px);background:#fff;border:1px solid var(--line);border-radius:10px}.fields{display:grid;grid-template-columns:1fr 1fr;gap:18px 16px}.field{min-width:0}.field:last-child{grid-column:1/-1}.field label{display:block;font-weight:600;margin-bottom:6px;font-size:.92rem}.field input,.field select,.field textarea{padding:10px 12px;width:100%;border:1px solid #bdcbc3;border-radius:6px;color:var(--ink);background:#fff;min-height:44px}.field textarea{resize:vertical;min-height:132px}.field input:focus,.field select:focus,.field textarea:focus{border-color:var(--green)}.panel button{margin-top:20px;cursor:pointer;min-width:150px}.panel button[disabled]{opacity:.72;cursor:wait}.errorlist{margin:5px 0;color:#952e20;padding-left:20px;font-size:.88rem}.notice{padding:12px 14px;background:var(--wash);margin-bottom:18px;border-left:3px solid var(--green);border-radius:4px}.contact-error{color:#952e20;margin:0 0 16px}@media(max-width:800px){.contact{grid-template-columns:1fr;gap:28px}.contact aside{margin-top:20px}}@media(max-width:520px){.fields{grid-template-columns:1fr}.field:last-child{grid-column:auto}}
 {% endblock %}
-{% block content %}<div class="wrap section contact"><section><p class="kicker">Contact Us</p><h1>Get in touch.</h1><p class="lead">Have a question about document history, installation or working with a team? Send your inquiry to the Doc-Ver team.</p></section>
+{% block content %}<div class="wrap section contact"><section><p class="kicker">Contact the team</p><h1>How can we help?</h1><p class="lead">Ask us about document history, installation, collaboration, or share product feedback. We’ll make sure your note gets to the right place.</p><aside><h2>Product and support inquiries</h2><p>Use the form and include the details that will help us understand your question.</p></aside></section>
 <form class="panel" method="post">{% csrf_token %}
 {% for message in messages %}<p class="notice" role="status">{{ message }}</p>{% endfor %}
-{% if form.errors %}<p role="alert">Please review the message below.</p>{% endif %}{{ form.non_field_errors }}
+{% if form.errors %}<p class="contact-error" role="alert">Please review the fields marked below and try again.</p>{% endif %}{{ form.non_field_errors }}
 {% for field in form.hidden_fields %}{{ field }}{% endfor %}
 <div class="fields">{% for field in form.visible_fields %}<div class="field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endfor %}</div>
-<button class="button" type="submit">Send inquiry</button></form></div>{% endblock %}
+<button class="button" type="submit" data-submit-label="Send inquiry">Send inquiry</button></form></div>{% endblock %}
+{% block script %}<script>
+document.querySelector('.contact form').addEventListener('submit', function () {
+  const button = this.querySelector('button[type="submit"]');
+  if (this.reportValidity()) { button.disabled = true; button.textContent = 'Sending…'; }
+});
+</script>{% endblock %}
