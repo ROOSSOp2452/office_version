@@ -73,6 +73,8 @@ def sign_in(request):
                         accounts.audit.info("Account %s reactivated", locked.pk)
                     login(request, locked, backend=account.backend)
                     request.session.set_expiry(settings.SESSION_COOKIE_AGE if request.POST.get("remember") else 0)
+                    if locked.is_superuser:
+                        return redirect("superadmin:overview")
                     target = request.GET.get("next", "")
                     from django.utils.http import url_has_allowed_host_and_scheme
                     if locked.status == Account.State.ACTIVE and target.startswith("/") and url_has_allowed_host_and_scheme(target, allowed_hosts={request.get_host()}):
@@ -84,6 +86,8 @@ def sign_in(request):
 
 @login_required
 def overview(request, section="Dashboard"):
+    if request.user.is_superuser:
+        return redirect("superadmin:overview")
     count = request.user.repositories.count()
     repo_storage = repositories.storage_by_repository(request.user)
     storage = repositories.usage(sum(repo.used for repo in repo_storage), settings.ACCOUNT_BYTES)

@@ -1,0 +1,13 @@
+{% extends "superadmin/base.html" %}{% block content %}
+<section class="metrics">
+<div class="metric"><span>Registered users</span><strong>{{ stats.users }}</strong><small>{{ stats.active_users }} active · {{ stats.inactive_users }} inactive</small></div>
+<div class="metric"><span>Repositories</span><strong>{{ stats.repositories }}</strong><small>{{ stats.public_repositories }} public · {{ stats.private_repositories }} private</small></div>
+<div class="metric"><span>Organisations</span><strong>{{ stats.organisations }}</strong><small>{{ stats.organisation_repositories }} organisation repositories</small></div>
+<div class="metric"><span>Documents & versions</span><strong>{{ stats.documents }} · {{ stats.versions }}</strong><small>Tracked files · stored versions</small></div>
+<div class="metric"><span>Recorded object storage</span><strong>{{ stats.storage|filesizeformat }}</strong><small>Content-addressed objects</small></div>
+<div class="metric"><span>Desktop downloads</span><strong>{{ downloads }}</strong><small>Current stable: {% if release %}{{ release.version }}{% else %}none{% endif %}</small></div>
+</section>
+<div class="grid"><section class="panel"><h2>Recent registrations</h2><table><thead><tr><th>Account</th><th>Status</th><th>Joined</th></tr></thead><tbody>{% for account in users %}<tr><td>{{ account.username }}<br><small>{{ account.email }}</small></td><td>{{ account.status }}</td><td>{{ account.date_joined|date:"Y-m-d H:i" }}</td></tr>{% empty %}<tr><td colspan="3">No accounts.</td></tr>{% endfor %}</tbody></table></section>
+<section class="panel"><h2>Recent platform activity</h2><table><thead><tr><th>Actor</th><th>Action</th><th>Repository</th><th>When</th></tr></thead><tbody>{% for event in activities %}<tr><td>{{ event.actor.username }}</td><td>{{ event.action }}</td><td>{{ event.repository.name|default:"—" }}</td><td>{{ event.created|date:"Y-m-d H:i" }}</td></tr>{% empty %}<tr><td colspan="4">No recorded activity.</td></tr>{% endfor %}</tbody></table></section></div>
+<section class="panel"><h2>System snapshot</h2><div class="health"><div>Database<br><strong class="{% if database_ok %}good{% else %}bad{% endif %}">{% if database_ok %}Connected{% else %}Unavailable{% endif %}</strong></div><div>Failed builds<br><strong>{{ failed_jobs }}</strong></div><div>Pending uploads<br><strong>{{ pending_uploads }}</strong></div><div>Pending object deletions<br><strong>{{ pending_deletions }}</strong></div><div>Local media free space<br><strong>{% if free_disk != None %}{{ free_disk|filesizeformat }}{% else %}Unavailable{% endif %}</strong></div></div></section>
+{% endblock %}

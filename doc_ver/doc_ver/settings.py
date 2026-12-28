@@ -29,6 +29,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "website",
     "releases",
+    "superadmin",
     "django.contrib.sitemaps",
 ]
 

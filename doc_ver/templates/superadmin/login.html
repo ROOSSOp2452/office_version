@@ -1,0 +1,8 @@
+{% extends "dashboard/account_base.html" %}{% block card %}
+<p>Use your existing Doc-Ver Super Admin account and password.</p>
+{% for message in messages %}<p class="status" role="status">{{ message }}</p>{% endfor %}
+<form method="post" action="{% url 'superadmin:login' %}{% if request.GET.next %}?next={{ request.GET.next|urlencode }}{% endif %}">
+{% csrf_token %}{% include "dashboard/account_fields.html" %}
+<div class="options"><label class="remember"><input type="checkbox" name="remember" value="1">Remember me</label></div>
+<button type="submit">Sign in to Super Admin</button></form>
+{% endblock %}

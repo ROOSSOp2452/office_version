@@ -25,5 +25,6 @@ urlpatterns = [
     path("", include("website.urls")),
     path("", include("user.urls")),
     path("admin/", admin.site.urls),
+    path("super-admin/", include("superadmin.urls")),
     path("<str:namespace>/<str:name>/", namespace_repository, name="namespaced_repository"),
 ]
