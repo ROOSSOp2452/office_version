@@ -3,7 +3,7 @@ import os
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from unittest import TestCase
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QDialog, QWidget
 from openpyxl import Workbook
 from openpyxl.styles import PatternFill
 from tests.test_excel import saved
@@ -135,3 +135,17 @@ class RedesignTests(TestCase):
         view.filter.setCurrentText('Added')
         view.navigate(1)
         self.assertEqual(view.tables[1].currentIndex().row(), 2)
+
+    def test_popups_get_shared_size_grip_and_parent_placement(self):
+        parent = QWidget()
+        parent.setGeometry(100, 100, 800, 600)
+        parent.show()
+        self.addCleanup(parent.close)
+        dialog = QDialog(parent)
+        dialog.setMinimumSize(120, 80)
+        dialog.show()
+        self.app.processEvents()
+        self.addCleanup(dialog.close)
+        self.assertGreaterEqual(dialog.minimumWidth(), 420)
+        self.assertTrue(dialog.isSizeGripEnabled())
+        self.assertEqual(dialog.frameGeometry().center(), parent.frameGeometry().center())

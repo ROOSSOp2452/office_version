@@ -2,8 +2,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QInputDialog,
-                               QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout)
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
+                               QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+                               QMessageBox, QPushButton, QTableWidget, QTableWidgetItem,
+                               QVBoxLayout)
 from . import branches, graph_sync, service, session, storage, working_copy
 from .models import Branch, Commit
 from .office_diff import compare_file
@@ -33,12 +35,27 @@ class DesktopActions:
     def account_settings(self, register=False):
         dialog = QDialog(self)
         dialog.setWindowTitle("Settings")
+        dialog.setMinimumWidth(390)
         layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(18, 16, 18, 14)
+        layout.setSpacing(12)
         form = QFormLayout()
+        form.setHorizontalSpacing(14)
+        form.setVerticalSpacing(12)
         layout.addLayout(form)
         address = QLineEdit(self.prefs.value("server", default_server()))
         address.setReadOnly(bool(self.username))
-        form.addRow("Doc-Ver server", address)
+        address.setMinimumWidth(245)
+        address.setClearButtonEnabled(not bool(self.username))
+        address.setToolTip("Select and copy the server address" if self.username else "Enter the Doc-Ver server address")
+        address_row = QHBoxLayout()
+        address_row.setSpacing(8)
+        address_row.addWidget(address, 1)
+        copy_address = QPushButton("Copy")
+        copy_address.setToolTip("Copy server address")
+        copy_address.clicked.connect(lambda: self._copy_server_address(address))
+        address_row.addWidget(copy_address)
+        form.addRow("Doc-Ver server", address_row)
         if self.username:
             email = QLabel(self.email or "Unavailable")
             email.setTextFormat(Qt.TextFormat.PlainText)
@@ -72,6 +89,11 @@ class DesktopActions:
             done,
             action,
         )
+
+    def _copy_server_address(self, address):
+        from PySide6.QtWidgets import QApplication
+        QApplication.clipboard().setText(address.text())
+        self.statusBar().showMessage("Server address copied", 2500)
 
     def open_uri(self, uri):
         if uri in ('docver://open', 'foliohistory://open'):
@@ -149,7 +171,24 @@ class DesktopActions:
             server = session.origin(self.prefs.value("server", default_server()))
             def choose(data):
                 namespaces = ["All accounts"] + sorted({r["namespace"] for r in data["repositories"]} | {o["organization__slug"] for o in data["organizations"]})
-                namespace, ok = QInputDialog.getItem(self, "Account", "Personal or organization account", namespaces, 0, False)
+                chooser = QDialog(self)
+                chooser.setWindowTitle("Choose an account")
+                chooser.setMinimumWidth(390)
+                chooser_layout = QVBoxLayout(chooser)
+                chooser_layout.setContentsMargins(18, 16, 18, 14)
+                chooser_layout.setSpacing(12)
+                prompt = QLabel("Choose a personal or organization account to browse.")
+                chooser_layout.addWidget(prompt)
+                account = QComboBox()
+                account.addItems(namespaces)
+                account.setMinimumHeight(32)
+                chooser_layout.addWidget(account)
+                chooser_buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+                chooser_buttons.accepted.connect(chooser.accept)
+                chooser_buttons.rejected.connect(chooser.reject)
+                chooser_layout.addWidget(chooser_buttons)
+                ok = chooser.exec()
+                namespace = account.currentText()
                 if not ok:
                     return
                 rows = [r for r in data["repositories"] if namespace == "All accounts" or r["namespace"] == namespace]
@@ -199,41 +238,42 @@ class DesktopActions:
         repo = self.repo
         if not repo:
             return
-        actions = ["Create", "Switch", "Compare", "Merge", "Rename", "Delete", "Revert latest commit"]
-        if repo.remote_url:
-            actions.extend(["Rename remote branch", "Delete remote branch"])
+        start_commit_id = None
         if not action:
-            action, ok = QInputDialog.getItem(
-                self, "Branches", f"Current branch: {repo.active_branch}", actions, 0, False
-            )
-            if not ok:
+            from .branch_dialog import BranchDialog
+            dialog = BranchDialog(self, repo)
+            if not dialog.exec():
                 return
+            action, name = dialog.action, dialog.branch_name
+            start_commit_id = dialog.start_commit_id
         names = list(repo.branch_set.order_by("name").values_list("name", flat=True))
         if action == "Create":
-            name, ok = QInputDialog.getText(self, "Create branch", "Branch name")
-            if not ok:
-                return
-            starts = list(repo.commit_set.order_by("-pk"))
-            label, ok = QInputDialog.getItem(
-                self,
-                "Branch starting point",
-                "Commit",
-                [f"{c.pk}  {c.commit_message}" for c in starts],
-                0,
-                False,
-            )
-            if not ok:
-                return
-            start = next(c for c in starts if str(c.pk) == label.split()[0])
+            if start_commit_id:
+                start = repo.commit_set.get(pk=start_commit_id)
+            else:
+                name, ok = QInputDialog.getText(self, "Create branch", "Branch name")
+                if not ok:
+                    return
+                starts = list(repo.commit_set.order_by("-pk"))
+                label, ok = QInputDialog.getItem(
+                    self, "Branch starting point", "Commit",
+                    [f"{c.pk}  {c.commit_message}" for c in starts], 0, False,
+                )
+                if not ok:
+                    return
+                start = next(c for c in starts if str(c.pk) == label.split()[0])
             work = lambda: branches.create(repo, name, start)
         elif action in ("Rename remote branch", "Delete remote branch"):
+            remote_name = name
             names = [n for n in repo.remote_refs if n != "main"]
             if not names:
                 QMessageBox.information(self, action, "Fetch a published non-default branch first.")
                 return
-            name, ok = QInputDialog.getItem(self, action, "Published branch", names, 0, False)
-            if not ok:
-                return
+            if not remote_name:
+                remote_name, ok = QInputDialog.getItem(self, action, "Published branch", names, 0, False)
+                if not ok:
+                    return
+            name = remote_name
             payload = dict(branch=name, base=repo.remote_refs[name])
             if action == "Rename remote branch":
                 target, ok = QInputDialog.getText(self, action, "New remote branch name")
@@ -278,7 +318,7 @@ class DesktopActions:
                 names.extend(
                     "remote:" + name for name in sorted(repo.remote_refs) if repo.remote_refs[name]
                 )
-            if name is None:
+            if name is None and action != "Revert latest commit":
                 name, ok = QInputDialog.getItem(self, action, "Branch", names, 0, False)
                 if not ok:
                     return
@@ -330,6 +370,107 @@ class DesktopActions:
 
     def resolve_merge(self, repo, name, plan, after_merge=None):
         left, right, _, conflicts = plan
+        from PySide6.QtWidgets import QAbstractItemView, QHeaderView
+        from .window import Comparison
+
+        left_files = service.manifest(left)
+        _, _, result_files, _ = plan
+        affected = []
+        for path in sorted(left_files.keys() | result_files.keys() | conflicts.keys()):
+            before = left_files.get(path)
+            after = result_files.get(path)
+            if before == after and path not in conflicts:
+                continue
+            if path in conflicts:
+                kind = "Conflict"
+            elif before is None:
+                kind = "Added"
+            elif after is None:
+                kind = "Deleted"
+            else:
+                kind = "Modified"
+            after_hash = conflicts[path][1] if path in conflicts else after or ""
+            affected.append((path, kind, before.content_hash if before else "", after_hash))
+
+        review = QDialog(self)
+        review.setWindowTitle("Review branch merge")
+        review.setMinimumSize(680, 440)
+        review.resize(780, 520)
+        review_layout = QVBoxLayout(review)
+        review_layout.setContentsMargins(20, 18, 20, 16)
+        review_layout.setSpacing(12)
+        heading = QLabel(f"{name}  →  {repo.active_branch}")
+        heading.setObjectName("heading")
+        review_layout.addWidget(heading)
+        summary = QLabel(
+            f"Review {len(affected)} affected document(s). "
+            f"{len(conflicts)} need a resolution." if conflicts else
+            f"{len(affected)} document(s) can be merged automatically into {repo.active_branch}."
+        )
+        summary.setWordWrap(True)
+        review_layout.addWidget(summary)
+        table = QTableWidget(len(affected), 2)
+        table.setHorizontalHeaderLabels(["Document", "Change"])
+        table.verticalHeader().hide()
+        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        for row, (path, kind, _, _) in enumerate(affected):
+            table.setItem(row, 0, QTableWidgetItem(path))
+            table.setItem(row, 1, QTableWidgetItem(kind))
+        if affected:
+            table.selectRow(0)
+        review_layout.addWidget(table, 1)
+        controls = QHBoxLayout()
+        inspect = QPushButton("Compare selected document")
+        inspect.setEnabled(bool(affected))
+        controls.addWidget(inspect)
+        controls.addStretch(1)
+        review_layout.addLayout(controls)
+
+        def inspect_selected():
+            row = table.currentRow()
+            if row < 0:
+                return
+            path, kind, before_hash, after_hash = affected[row]
+            before = storage.load(before_hash) if before_hash else None
+            after = storage.load(after_hash) if after_hash else None
+            comparison_dialog = QDialog(review)
+            comparison_dialog.setWindowTitle(f"Compare document · {path}")
+            comparison_dialog.setMinimumSize(760, 460)
+            comparison_dialog.resize(980, 600)
+            comparison_layout = QVBoxLayout(comparison_dialog)
+            comparison = Comparison()
+            comparison.display([dict(
+                file_path=path, previous_path="", status=kind,
+                before_hash=before_hash, current_hash=after_hash,
+                pending=compare_file(path, before, after),
+            )])
+            comparison_layout.addWidget(comparison)
+            close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+            close.rejected.connect(comparison_dialog.reject)
+            comparison_layout.addWidget(close)
+            comparison_dialog.exec()
+
+        inspect.clicked.connect(inspect_selected)
+        review_buttons = QDialogButtonBox()
+        proceed = review_buttons.addButton(
+            "Resolve conflicts…" if conflicts else "Merge documents",
+            QDialogButtonBox.ButtonRole.AcceptRole,
+        )
+        proceed.setObjectName("primary")
+        cancel = review_buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
+        proceed.clicked.connect(review.accept)
+        cancel.clicked.connect(review.reject)
+        review_layout.addWidget(review_buttons)
+        if not review.exec():
+            if after_merge and hasattr(self, "sync_running"):
+                self.sync_running = False
+                self.update_sync_button()
+            return
+
         decisions = {}
 
         def cancel_resolution():

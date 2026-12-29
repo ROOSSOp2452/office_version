@@ -57,6 +57,33 @@ class OfficeBranches(TestCase):
             with self.assertRaises(ValueError):
                 branches.remove(repo, "main")
 
+    def test_branch_dialog_search_and_create_base(self):
+        from PySide6.QtWidgets import QApplication
+        from folio.branch_dialog import BranchDialog
+
+        app = QApplication.instance() or QApplication([])
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "Plan.docx").write_bytes(doc("Plan", "Draft"))
+            repo = service.initialize(root)
+            branches.create(repo, "draft")
+            dialog = BranchDialog(None, repo)
+            self.addCleanup(dialog.close)
+            dialog.show()
+            app.processEvents()
+            self.assertGreaterEqual(dialog.list.count(), 2)
+            dialog.search.setText("draft")
+            app.processEvents()
+            visible = [dialog.list.item(i).data(256) for i in range(dialog.list.count())
+                       if not dialog.list.item(i).isHidden()]
+            self.assertEqual(visible, ["draft"])
+            self.assertGreater(dialog.create_base.count(), 0)
+            dialog.create_name.setText("feature")
+            dialog._create_branch()
+            self.assertEqual(dialog.action, "Create")
+            self.assertEqual(dialog.branch_name, "feature")
+            self.assertIsNotNone(dialog.start_commit_id)
+
     def test_safe_three_way_merge_and_file_conflict(self):
         from docx import Document
 

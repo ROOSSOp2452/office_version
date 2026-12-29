@@ -1,8 +1,10 @@
 """Shared charcoal and teal appearance for the native desktop workspace."""
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import (QDialog, QInputDialog, QMessageBox, QHBoxLayout, QLabel,
+                               QPushButton, QVBoxLayout)
 
 
 UI_LABELS = {
@@ -171,6 +173,9 @@ QMenu::item { padding: 5px 20px; }
 QMenu::item:selected, QMenuBar::item:selected { background: #315e68; }
 QMenuBar::item { background: transparent; padding: 3px 8px; }
 QToolTip { color: #ffffff; background: #303e49; border: 1px solid #728392; padding: 4px; }
+QDialog { background: #20252b; }
+QDialogButtonBox QPushButton { min-width: 78px; min-height: 27px; padding: 4px 12px; }
+QMessageBox QLabel { min-width: 290px; }
 QScrollBar:vertical { background: #181d22; width: 12px; }
 QScrollBar:horizontal { background: #181d22; height: 12px; }
 QScrollBar::handle { background: #596975; min-width: 24px; min-height: 24px; border-radius: 4px; }
@@ -179,6 +184,41 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QCheckBox::indicator { width: 13px; height: 13px; }
 """
 DARK_STYLE = STYLE
+
+
+class DialogPolishFilter(QObject):
+    """Give native popups shared minimum dimensions and place them over their owner."""
+
+    def eventFilter(self, watched, event):
+        if isinstance(watched, QDialog) and event.type() == QEvent.Type.Show:
+            minimum_width = 440 if isinstance(watched, QInputDialog) else 420
+            if isinstance(watched, QMessageBox):
+                minimum_width = 420
+            watched.setMinimumWidth(max(watched.minimumWidth(), minimum_width))
+            watched.setMinimumHeight(max(watched.minimumHeight(), 160))
+            watched.setSizeGripEnabled(True)
+            self._center(watched)
+        return False
+
+    @staticmethod
+    def _center(dialog):
+        if not dialog.isVisible() or not dialog.parentWidget():
+            return
+        parent = dialog.parentWidget()
+        frame = dialog.frameGeometry()
+        frame.moveCenter(parent.frameGeometry().center())
+        screen = QGuiApplication.screenAt(parent.frameGeometry().center())
+        if screen:
+            area = screen.availableGeometry()
+            if frame.left() < area.left():
+                frame.moveLeft(area.left())
+            if frame.right() > area.right():
+                frame.moveRight(area.right())
+            if frame.top() < area.top():
+                frame.moveTop(area.top())
+            if frame.bottom() > area.bottom():
+                frame.moveBottom(area.bottom())
+        dialog.move(frame.topLeft())
 
 
 def apply_theme(app):
@@ -199,3 +239,6 @@ def apply_theme(app):
         palette.setColor(role, QColor(color))
     app.setPalette(palette)
     app.setStyleSheet(STYLE)
+    dialog_filter = DialogPolishFilter(app)
+    app.installEventFilter(dialog_filter)
+    app._docver_dialog_filter = dialog_filter
